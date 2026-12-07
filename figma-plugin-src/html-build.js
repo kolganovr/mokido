@@ -232,6 +232,7 @@ async function htmlBuildText(n, p, ctx) {
   htmlBuildTry(ctx, p, "text_error", () => {
     n.lineHeight = typeof t.lineHeight === "number" ? { unit: "PIXELS", value: t.lineHeight } : { unit: "AUTO" };
     if (t.align) n.textAlignHorizontal = t.align;
+    if (t.decoration) n.textDecoration = t.decoration;
   });
   if (typeof htmlDsTextStyle === "function") await htmlDsTextStyle(n, p, ctx);
   for (const r of t.ranges || []) {
@@ -241,7 +242,7 @@ async function htmlBuildText(n, p, ctx) {
       if (r.fontStyle) n.setRangeFontName(s, e, htmlBuildFont(ctx, t.fontFamily, r.fontStyle));
       if (r.fontSize) n.setRangeFontSize(s, e, r.fontSize);
       if (r.hex) n.setRangeFills(s, e, htmlBuildPaints([{ type: "SOLID", hex: r.hex, opacity: r.opacity, var: r.var }], p, ctx));
-      if (r.decoration && r.decoration !== "NONE") n.setRangeTextDecoration(s, e, r.decoration);
+      if (r.decoration && (r.decoration !== "NONE" || t.decoration)) n.setRangeTextDecoration(s, e, r.decoration);
     });
   }
 }

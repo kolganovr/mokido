@@ -111,9 +111,18 @@ function htmlWalkStyle(cs, rect, isText) {
     fontFamily: ff, fontSize: fs, fontWeight: parseInt(cs.fontWeight) || 400, lineHeight: lh, clamp: clamp,
     opacity: parseFloat(cs.opacity),
     textAlign: htmlWalkTextAlign(cs),
+    textDecoration: htmlWalkDecoration(cs),
     boxShadow: (isText || cs.boxShadow === "none") ? null : cs.boxShadow,
     bgImage: isText ? null : bgImage
   };
+}
+
+// T-131: text-decoration-line of the text's element: "underline" / "line-through" (overline has no Figma equivalent), else null
+function htmlWalkDecoration(cs) {
+  var d = String(cs.textDecorationLine || cs.textDecoration || "").toLowerCase();
+  if (d.indexOf("underline") >= 0) return "underline";
+  if (d.indexOf("line-through") >= 0) return "line-through";
+  return null;
 }
 
 // overflow: "visible" if neither axis clips, else the clipping value ("hidden", "auto", "scroll", "clip"); "x y" if they differ

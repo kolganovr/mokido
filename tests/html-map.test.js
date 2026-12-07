@@ -425,5 +425,30 @@ const kids = (p) => p.children;
   check("04: the navbar text outside .hero is still LEFT", nav.text.align === "LEFT", nav.text.align);
 }
 
+{ // T-138 root clips; T-131 text-decoration (the walker reports text-decoration-line in style.textDecoration)
+  nid = 0;
+  const body = el(null, "body", [0, 0, 400, 300]);
+  const a = el(0, "a", [50, 10, 120, 20], { style: Object.assign(el(0, "a", [0, 0, 1, 1]).style, { textDecoration: "underline" }) });
+  const t = el(1, "#text", [50, 10, 120, 20], { text: "Forgot password?", display: "text", style: Object.assign(el(0, "a", [0, 0, 1, 1]).style, { textDecoration: "underline" }) });
+  const plan = run([body, a, t]);
+  check("T-138: root frame clips content", plan.root.clips === true, plan.root.clips);
+  const tx = []; (function w(n) { if (n.type === "TEXT") tx.push(n); n.children.forEach(w); })(plan.root);
+  check("T-131: underlined text -> decoration UNDERLINE", tx[0] && tx[0].text.decoration === "UNDERLINE", tx[0] && tx[0].text);
+  // 01 etalon: links inside a sentence ("Нет аккаунта? Create account") -> an UNDERLINE range on the link part only
+  const dom = JSON.parse(fs.readFileSync(path.join(FIX, "01_login_form@1440.dom.json"), "utf8"));
+  const inA = (n) => { let c = n; while (c) { if (c.tag === "a") return true; c = dom.nodes[c.parent]; } return false; };
+  dom.nodes.forEach((n) => { n.style.textDecoration = inA(n) ? "underline" : null; });
+  const p1 = j(htmlMap(dom, {}));
+  const all = []; (function w(n) { if (n.type === "TEXT") all.push(n); n.children.forEach(w); })(p1.root);
+  const fg = all.find((n) => n.text.characters === "Forgot password?");
+  const ca = all.find((n) => /Create account/.test(n.text.characters));
+  const caU = ca && (ca.text.decoration === "UNDERLINE" && ca.text.characters === "Create account" ||
+    (ca.text.ranges || []).some((r) => r.decoration === "UNDERLINE" && ca.text.characters.slice(r.start, r.end) === "Create account"));
+  check("01: Forgot password? underlined", fg && fg.text.decoration === "UNDERLINE", fg && fg.text);
+  check("01: Create account underlined (whole text or its range), the rest of the sentence not", caU && !(ca.text.characters !== "Create account" && ca.text.decoration), ca && ca.text);
+  const plain = all.find((n) => n.text.characters === "Sign in");
+  check("01: text outside links has no decoration", plain && !plain.text.decoration, plain && plain.text.decoration);
+}
+
 console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
 process.exit(failures ? 1 : 0);

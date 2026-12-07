@@ -3594,9 +3594,9 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
       if (!sameLine || b.x - (a.x + a.w) > 1) chars += " ";
     }
     const st = q.style;
-    if (st.fontWeight !== s.fontWeight || st.color !== s.color || st.fontSize !== s.fontSize) {
+    if (st.fontWeight !== s.fontWeight || st.color !== s.color || st.fontSize !== s.fontSize || (st.textDecoration || null) !== (s.textDecoration || null)) {
       const cc = htmlMapHex(st.color) || col;
-      ranges.push({ start: chars.length, end: chars.length + q.text.length, fontStyle: htmlMapWeightName(st.fontWeight), hex: cc.hex, fontSize: st.fontSize, decoration: null, var: typeof htmlDsTextVar === "function" ? htmlDsTextVar(q) : null });
+      ranges.push({ start: chars.length, end: chars.length + q.text.length, fontStyle: htmlMapWeightName(st.fontWeight), hex: cc.hex, fontSize: st.fontSize, decoration: htmlMapDecoration(st.textDecoration) || "NONE", var: typeof htmlDsTextVar === "function" ? htmlDsTextVar(q) : null });
     }
     chars += q.text;
   });
@@ -3613,10 +3613,17 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
   if (align === "LEFT" && multi) { const ta = s.textAlign; if (ta === "center") align = "CENTER"; else if (ta === "right") align = "RIGHT"; else if (ta === "justify") align = "JUSTIFIED"; }
   if (!(folded && E.name)) p.name = chars.slice(0, 40);
   p.text = { characters: chars, fontFamily: s.fontFamily, fontStyle: htmlMapWeightName(s.fontWeight), fontSize: s.fontSize, lineHeight: lh, styleName: null, align: align, autoResize: "HEIGHT", lines: multi ? Math.max(2, Math.round(ur.h / lh)) : 1, ranges: ranges };
+  const deco = htmlMapDecoration(s.textDecoration);
+  if (deco) p.text.decoration = deco;
   if (clamp) { p.text.maxLines = clamp; p.text.truncation = "ENDING"; }
   p._m = { multi: multi || !!clamp };
   htmlMapSetSize(p, folded ? E : pieces[0], pc);
   return p;
+}
+
+// T-131: css text-decoration-line -> Figma textDecoration
+function htmlMapDecoration(d) {
+  return d === "underline" ? "UNDERLINE" : d === "line-through" ? "STRIKETHROUGH" : null;
 }
 
 // Spacing mode of a gap list (most frequent rounded value), negative clamped to 0.
@@ -3911,6 +3918,7 @@ function htmlMap(tree, opts) {
   r.w = (tree.viewport && tree.viewport.w) || root.rect.w;
   r.h = (tree.page && tree.page.h) || root.rect.h;
   r.sizingH = "FIXED"; r.sizingV = "FIXED"; r.positioning = "AUTO";
+  r.clips = true; // T-138: the browser window crops the page; shadows past the edge must not grow the frame's export bounds
   htmlMapClean(r, c);
   if (typeof htmlDsWarnFlush === "function") htmlDsWarnFlush(c.dsw, c.warn);
   return { root: r, count: c.count, warnings: c.warn, stats: c.stats };
@@ -4785,6 +4793,7 @@ async function htmlBuildText(n, p, ctx) {
   htmlBuildTry(ctx, p, "text_error", () => {
     n.lineHeight = typeof t.lineHeight === "number" ? { unit: "PIXELS", value: t.lineHeight } : { unit: "AUTO" };
     if (t.align) n.textAlignHorizontal = t.align;
+    if (t.decoration) n.textDecoration = t.decoration;
   });
   if (typeof htmlDsTextStyle === "function") await htmlDsTextStyle(n, p, ctx);
   for (const r of t.ranges || []) {
@@ -4794,7 +4803,7 @@ async function htmlBuildText(n, p, ctx) {
       if (r.fontStyle) n.setRangeFontName(s, e, htmlBuildFont(ctx, t.fontFamily, r.fontStyle));
       if (r.fontSize) n.setRangeFontSize(s, e, r.fontSize);
       if (r.hex) n.setRangeFills(s, e, htmlBuildPaints([{ type: "SOLID", hex: r.hex, opacity: r.opacity, var: r.var }], p, ctx));
-      if (r.decoration && r.decoration !== "NONE") n.setRangeTextDecoration(s, e, r.decoration);
+      if (r.decoration && (r.decoration !== "NONE" || t.decoration)) n.setRangeTextDecoration(s, e, r.decoration);
     });
   }
 }
