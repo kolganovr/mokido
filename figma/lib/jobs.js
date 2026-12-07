@@ -273,11 +273,10 @@ function failCommandsOfClient(clientId) {
 async function readJobSnapshot(id, waitMs) {
   const waitStart = Date.now();
   sweepJobs();
-  // A job already reported as stalled is not waited on again: the model polled
-  // 4-5 more times after "ask the user" (pack 15.10), a blocking wait each time.
-  const earlier = jobs.get(id);
-  const repeat = !!(earlier && earlier.status === "running" && earlier.stalledReports > 0);
-  await waitForJob(id, repeat ? 0 : Math.min(Math.max(0, waitMs || 0), ECONOMY.jobWaitMaxMs));
+  // A repeat poll of a stalled job waits like the first one (T-151): answering
+  // it at once let `while (status === "running")` spin 1051 times (logs 03.12).
+  // The loop now ends on status "stalled"; the wait only costs wall time.
+  await waitForJob(id, Math.min(Math.max(0, waitMs || 0), ECONOMY.jobWaitMaxMs));
   sweepJobs();
   const job = jobs.get(id);
   if (!job) {
@@ -296,11 +295,12 @@ async function readJobSnapshot(id, waitMs) {
     if (job.progress.length) snap.progress = job.progress.slice(-3);
     if (quiet > ECONOMY.stalledAfterMs) {
       job.stalledReports = (job.stalledReports || 0) + 1;
+      snap.status = "stalled";
       snap.stalled = true;
       snap.stop = true;
       snap.hint = job.stalledReports === 1
         ? `STOP. No result or progress for ${Math.round(quiet / 1000)}s: the Figma plugin is frozen on a heavy operation (usually a page-wide scan). Do not call figma_job_status again and do not rerun the script (if it still finishes, the next Mokido call reports it in late_result). Reply to the user now: ask them to look at Figma (close or reload the plugin, Ctrl+Alt+P) and tell you when it is back; then continue with a smaller, section-scoped step.`
-        : "Already reported as stalled. Do not poll again: write your reply to the user (check Figma, reload the plugin) and wait for their answer.";
+        : "Already reported as stalled (this poll waited wait_ms again). Do not poll again: write your reply to the user (check Figma, reload the plugin) and wait for their answer.";
     }
     return snap;
   }

@@ -258,7 +258,7 @@ const TOOLS_EXTENDED = [
   },
   {
     name: "figma_job_status",
-    description: "Wait for a figma_execute_code call that came back as { status: 'running', job_id } (it ran past 45s, or was called with async: true). BLOCKS until the job finishes or wait_ms passes, then returns the same result/screenshot the synchronous call would have — so call it once, not in a polling loop. `stalled: true` means the plugin looks frozen: STOP, ask the user to check Figma; a second figma_job_status for that job returns at once with the same advice. A finished job is forgotten after being read once.",
+    description: "Wait for a figma_execute_code call that came back as { status: 'running', job_id } (it ran past 45s, or was called with async: true). BLOCKS until the job finishes or wait_ms passes, then returns the same result/screenshot the synchronous call would have — so call it once, not in a polling loop. status 'stalled' (also stalled: true) means the plugin looks frozen: STOP, ask the user to check Figma; polling again only waits wait_ms once more. A finished job is forgotten after being read once.",
     inputSchema: {
       type: "object",
       properties: {

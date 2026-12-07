@@ -617,14 +617,14 @@ console.log("\n== 4.2.5: read guard, page scans, componentize, validation errors
   const offline = srv.buildErrorEnvelope(new Error("Timeout waiting for Figma Plugin response."));
   check("timeout is still BRIDGE_OFFLINE with the plugin hint", offline.code === "BRIDGE_OFFLINE" && /HINT:/.test(offline.error), offline);
 
-  // stalled job: STOP once, then answer at once
+  // stalled job: STOP once; a repeat poll waits wait_ms again (T-151), status "stalled"
   srv.jobs.set("job_stalled", { id: "job_stalled", status: "running", progress: [], createdAt: Date.now() - 400000, updatedAt: Date.now() - 400000 });
   (async () => {
     const a = await srv.readJobSnapshot("job_stalled", 50);
     const t0 = Date.now();
-    const b = await srv.readJobSnapshot("job_stalled", 5000);
-    check("stalled: first report says STOP (stop:true, stalled:true)", a.stalled === true && a.stop === true && /^STOP/.test(a.hint), a);
-    check("stalled: a repeated poll returns at once and says already reported", Date.now() - t0 < 1000 && b.stalled === true && /Already reported/.test(b.hint), [Date.now() - t0, b]);
+    const b = await srv.readJobSnapshot("job_stalled", 300);
+    check("stalled: first report says STOP (stop:true, stalled:true)", a.status === "stalled" && a.stalled === true && a.stop === true && /^STOP/.test(a.hint), a);
+    check("stalled: a repeated poll waits wait_ms (T-151) and says already reported", Date.now() - t0 >= 280 && b.status === "stalled" && b.stalled === true && /Already reported/.test(b.hint), [Date.now() - t0, b]);
     srv.jobs.delete("job_stalled");
     await globalThis.__fontMemoDone;
     console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILURES");

@@ -353,7 +353,22 @@ async function units() {
   ECONOMY.stalledAfterMs = 1000;
   mk("s_run", { createdAt: Date.now() - 5000 });
   const sr = await srv.readJobSnapshot("s_run", 0);
-  check("running and quiet past stalledAfterMs -> stalled", sr.stalled === true && sr.stop === true, sr);
+  check("running and quiet past stalledAfterMs -> stalled", sr.status === "stalled" && sr.stalled === true && sr.stop === true, sr);
+  // T-151: the loop from logs 03.12 (1051 polls) ends on the first stalled answer
+  mk("s_loop", { createdAt: Date.now() - 5000 });
+  let lr = await srv.readJobSnapshot("s_loop", 0), polls = 1;
+  while (lr.status === "running" && polls < 50) { lr = await srv.readJobSnapshot("s_loop", 0); polls++; }
+  check("T-151: while (status === 'running') on a stalled job exits after one poll", lr.status === "stalled" && polls === 1, { polls, lr });
+  let t151 = Date.now();
+  const again = await srv.readJobSnapshot("s_loop", 300);
+  const waited = Date.now() - t151;
+  check("T-151: a repeat poll of a stalled job waits wait_ms, not 0", waited >= 280 && again.waited_ms >= 280 && again.status === "stalled" && /Already reported/.test(again.hint), { waited, again });
+  t151 = Date.now();
+  const againP = srv.readJobSnapshot("s_loop", 5000);
+  await sleep(80);
+  srv.touchJob("s_loop", { status: "done", result: { id: "s_loop" } });
+  const lateDone = await againP;
+  check("T-151: a repeat poll still wakes when the stalled job finishes (late: true)", lateDone.status === "done" && lateDone.late === true && Date.now() - t151 < 2000, lateDone);
   mk("s_run2", { createdAt: Date.now() - 100 });
   const sr2 = await srv.readJobSnapshot("s_run2", 0);
   check("running and recent -> plain running", sr2.ok === true && sr2.status === "running" && sr2.job_id === "s_run2" && sr2.stalled === undefined, sr2);
@@ -793,9 +808,9 @@ async function liveTools() {
     check("M1: job_status while quiet is short: running, not stalled", J(run1).status === "running" && !J(run1).stalled, run1);
     await sleep(800);
     const st = await M.tool("figma_job_status", { job_id: jid, wait_ms: 0 });
-    check("M1: silent past the threshold: stalled true + stop true (master)", J(st).stalled === true && J(st).stop === true && /late_result/.test(J(st).hint) && /do not rerun/i.test(J(st).hint), st);
+    check("M1: silent past the threshold: stalled true + stop true (master)", J(st).status === "stalled" && J(st).stalled === true && J(st).stop === true && /late_result/.test(J(st).hint) && /do not rerun/i.test(J(st).hint), st);
     const st2 = await M.tool("figma_job_status", { job_id: jid, wait_ms: 0 });
-    check("M1: the second stalled report is the short one", J(st2).stalled === true && /Already reported/.test(J(st2).hint) && !/late_result/.test(J(st2).hint), st2);
+    check("M1: the second stalled report is the short one", J(st2).status === "stalled" && J(st2).stalled === true && /Already reported/.test(J(st2).hint) && !/late_result/.test(J(st2).hint), st2);
     await sleep(1200); // the plugin answers at ~1700 ms
     const next = await M.tool("figma_get_selection", {});
     const blk = J(next);
