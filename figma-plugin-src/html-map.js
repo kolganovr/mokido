@@ -190,6 +190,13 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
     if (cb) { ur.x = cb.x; ur.w = htmlMapR2(cb.w); }
     ur.h = htmlMapR2(Math.min(ur.h, (s.lineHeight || s.fontSize * 1.2) * clamp));
   }
+  // T-132: a text range box is the glyph content area (12px Inter: 15 high), Figma's TEXT is whole line boxes (line-height 16). Grow the
+  // box to N line boxes around its centre (half-leading; whole px up, the rest down: rects are whole px), or padding derived from it gets the 1 px and the shift adds up down the page
+  const lh0 = s.lineHeight || 0;
+  if (!folded && !clamp && lh0 > 0) {
+    const nl = Math.max(1, Math.round(ur.h / lh0)), want = nl * lh0;
+    if (want > ur.h && want - ur.h < lh0 * 0.5) { ur.y = htmlMapR2(ur.y - Math.floor((want - ur.h) / 2)); ur.h = htmlMapR2(want); }
+  }
   const rect = folded ? E.rect : ur;
   const p = htmlMapBase(c, folded ? E : pieces[0], "TEXT", rect);
   if (!folded) p.name = "text";

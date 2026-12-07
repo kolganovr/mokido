@@ -454,5 +454,14 @@ const kids = (p) => p.children;
   check("01: text outside links has no decoration", plain && !plain.text.decoration, plain && plain.text.decoration);
 }
 
+{ // T-132: a one-line 12px/16px label (range box 15 high) under padding-bottom 8 -> container padding 8, not 9 (05: the shift added up)
+  const f05 = path.join(FIX, "05_mobile_profile@390.dom.json");
+  if (fs.existsSync(f05)) {
+    const plan = j(htmlMap(JSON.parse(fs.readFileSync(f05, "utf8")), {}));
+    const titles = []; (function w(n) { if (n.name === "group__title") titles.push(n); n.children.forEach(w); })(plan.root);
+    check("05: group__title padding-bottom 8 (text box grown to its line box)", titles.length === 2 && titles.every((t) => t.padding[2] === 8 && t.h === 24), titles.map((t) => [t.padding, t.h]));
+  } else check("05 fixture present", false, f05);
+}
+
 console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
 process.exit(failures ? 1 : 0);
