@@ -226,6 +226,7 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
   p.text = { characters: chars, fontFamily: s.fontFamily, fontStyle: htmlMapWeightName(s.fontWeight), fontSize: s.fontSize, lineHeight: lh, styleName: null, align: align, autoResize: "HEIGHT", lines: multi ? Math.max(2, Math.round(ur.h / lh)) : 1, ranges: ranges };
   const deco = htmlMapDecoration(s.textDecoration);
   if (deco) p.text.decoration = deco;
+  if (s.letterSpacing) p.text.letterSpacing = s.letterSpacing; // T-120: px from the computed style (em already resolved)
   if (clamp) { p.text.maxLines = clamp; p.text.truncation = "ENDING"; }
   p._m = { multi: multi || !!clamp };
   htmlMapSetSize(p, folded ? E : pieces[0], pc);

@@ -914,6 +914,7 @@ function htmlWalkStyle(cs, rect, isText) {
     opacity: parseFloat(cs.opacity),
     textAlign: htmlWalkTextAlign(cs),
     textDecoration: htmlWalkDecoration(cs),
+    letterSpacing: cs.letterSpacing && cs.letterSpacing !== "normal" ? htmlWalkR2(parseFloat(cs.letterSpacing) || 0) : 0,
     boxShadow: (isText || cs.boxShadow === "none") ? null : cs.boxShadow,
     bgImage: isText ? null : bgImage
   };

@@ -232,9 +232,14 @@ async function htmlBuildText(n, p, ctx) {
   htmlBuildTry(ctx, p, "text_error", () => {
     n.lineHeight = typeof t.lineHeight === "number" ? { unit: "PIXELS", value: t.lineHeight } : { unit: "AUTO" };
     if (t.align) n.textAlignHorizontal = t.align;
-    if (t.decoration) n.textDecoration = t.decoration;
   });
   if (typeof htmlDsTextStyle === "function") await htmlDsTextStyle(n, p, ctx);
+  // T-131 / T-120: after the text style, which would reset them; set only when the style disagrees (keeps the style link otherwise)
+  htmlBuildTry(ctx, p, "text_error", () => {
+    if (t.decoration && n.textDecoration !== t.decoration) n.textDecoration = t.decoration;
+    const ls = n.letterSpacing;
+    if (typeof t.letterSpacing === "number" && t.letterSpacing && !(ls && ls.unit === "PIXELS" && Math.abs(ls.value - t.letterSpacing) < 0.01)) n.letterSpacing = { unit: "PIXELS", value: t.letterSpacing };
+  });
   for (const r of t.ranges || []) {
     const s = Math.max(0, r.start | 0), e = Math.min(len, r.end | 0);
     if (!(e > s)) continue;

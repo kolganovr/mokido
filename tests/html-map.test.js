@@ -433,6 +433,10 @@ const kids = (p) => p.children;
   const plan = run([body, a, t]);
   check("T-138: root frame clips content", plan.root.clips === true, plan.root.clips);
   const tx = []; (function w(n) { if (n.type === "TEXT") tx.push(n); n.children.forEach(w); })(plan.root);
+  const t2 = el(1, "#text", [50, 10, 120, 20], { text: "Tight", display: "text", style: Object.assign(el(0, "a", [0, 0, 1, 1]).style, { letterSpacing: -1.12 }) });
+  const pl2 = run([el(null, "body", [0, 0, 400, 300]), el(0, "h1", [50, 10, 120, 20]), t2]);
+  const tx2 = []; (function w(n) { if (n.type === "TEXT") tx2.push(n); n.children.forEach(w); })(pl2.root);
+  check("T-120: letterSpacing px reaches the TEXT plan", tx2[0] && tx2[0].text.letterSpacing === -1.12, tx2[0] && tx2[0].text);
   check("T-131: underlined text -> decoration UNDERLINE", tx[0] && tx[0].text.decoration === "UNDERLINE", tx[0] && tx[0].text);
   // 01 etalon: links inside a sentence ("Нет аккаунта? Create account") -> an UNDERLINE range on the link part only
   const dom = JSON.parse(fs.readFileSync(path.join(FIX, "01_login_form@1440.dom.json"), "utf8"));
