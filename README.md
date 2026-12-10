@@ -275,7 +275,7 @@ for *fewer turns* and *smaller residue*:
 |---|---|---|
 | Screenshots | `scale: 1`, longest side `max_px: 1024`, at most 4 images per call | image tokens scale with pixel area (~w·h/750); each image is described as `800x600 ~640tok` |
 | `capture` on insert/mode tools | off | the auto-lint `warnings` catch mechanical defects without an image |
-| Text results | compact JSON; every response is kept under `max_output_bytes` (3500 UTF-8 bytes, whole envelope) by structural shrinking; a requested value above the 3900-byte ceiling is capped to it, `0` = no limit | some clients (Antigravity) spill output over ~4 KB into a file the model must open with an extra call; the full value stays in `bridge.state.lastResult` |
+| Text results | compact JSON; every response is kept under `max_output_bytes` (3500 UTF-8 bytes, whole envelope; 12000 for Claude clients) by structural shrinking, a long `figma_inspect` reply in clients that keep big outputs inline comes in pages with `next_offset`; a requested value above the 3900-byte ceiling is capped to it, `0` = no limit | some clients (Antigravity) spill output over ~4 KB into a file the model must open with an extra call; the full value stays in `bridge.state.lastResult` |
 | Cheap reads | `figma_inspect` (many ids per call), and `bridge.summarize` / `inspect` / `find` / `check` inside code | one-line-per-node outlines and pass/fail lists instead of one hand-written dump per call |
 | Plugin reloads | calls wait up to 8s for the plugin to reconnect | a failure costs a turn to read and another to retry |
 | Server instructions | ≈1.9k chars, economy rules first | some clients truncate instructions at ~2000 chars |

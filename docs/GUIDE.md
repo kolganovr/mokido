@@ -19,7 +19,7 @@ Every tool call is a full model turn. A typical task needs 3–5 calls:
    - Where the copies of a correct one are and what is off in each: `figma_inspect({ like: correctId, node_ids: [screens or section] })` — copies found by component / name / children, grouped by identical diff sets.
    - What's wrong compared with a correct copy: `figma_inspect({ node_ids: [broken1, broken2, …], compare: correctId })` → per node only the differences (layout, alignment, sizing, per-side stroke, per-corner radius, effects, clip, font, variant; children matched by name; geometry and text content skipped).
    - Without `depth` the outline goes as deep as fits the reply; `children:N` at the end of a line = more below.
-   - A cut outline ends with `… pass offset=K` → call again with `offset: K`. Do not raise `max_output_bytes` — in clients that spill big outputs to a file it is capped at 3900 anyway.
+   - A long reply comes in pages: call again with `offset` = the reply's `next_offset` (Claude Code and other clients that keep big outputs inline: full depth, 12000 B for Claude) or the K of its last line `… pass offset=K` (Antigravity). Do not raise `max_output_bytes` — in clients that spill big outputs to a file it is capped at 3900 anyway.
 2. **Ask** the user if the placement or scope is still ambiguous — before exploring other sections.
 3. **Change everything in one `figma_execute_code` call**, with `capture_node_ids` on that same call. Macros instead of boilerplate:
    - `bridge.replaceWithInstance(target, component, { props, text, keepSize, remove })` — swap a detached frame for a component instance at the same index.

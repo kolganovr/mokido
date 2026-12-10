@@ -13,6 +13,24 @@ function clientSpillsOutput() {
   return !(MCP_CLIENT.name && NO_SPILL_CLIENTS.test(MCP_CLIENT.name) && !/antigravity|gemini/i.test(MCP_CLIENT.name));
 }
 
+// Claude clients (claude-code, Claude Desktop) get the larger default budget.
+function isClaudeClient() {
+  return !!MCP_CLIENT.name && /claude/i.test(MCP_CLIENT.name) && !clientSpillsOutput();
+}
+
+// Overflow comes as pages of whole lines at full depth (next_offset) for clients
+// that keep big replies inline; spilling clients (Antigravity, unknown) keep the
+// old shrink: deepest levels collapsed first, then the tail (T-153).
+function pagesOutput() {
+  return !clientSpillsOutput();
+}
+
+// The reply budget when the call names none.
+function defaultOutputBytes() {
+  if (!ECONOMY.maxOutputBytesFromEnv && isClaudeClient()) return ECONOMY.claudeOutputBytes;
+  return ECONOMY.maxOutputBytes;
+}
+
 // The ceiling in force for this client (0 = none).
 function activeOutputCeiling() {
   if (ECONOMY.outputCeilingFromEnv) return ECONOMY.outputCeiling;
@@ -36,7 +54,12 @@ function outputBudgetInfo(args) {
       return { bytes: n, capNote: null };
     }
   }
-  return { bytes: ECONOMY.maxOutputBytes, capNote: null };
+  return { bytes: defaultOutputBytes(), capNote: null };
+}
+
+// The cap note for a tool that takes no `offset` (T-153): it names none.
+function capNoteNoOffset(note) {
+  return note ? note.replace("page with offset, or return", "return") : note;
 }
 
 function outputBudget(args) {
@@ -46,7 +69,7 @@ function outputBudget(args) {
 // The options every text-rendering tool passes to renderPluginResponse.
 function budgetOptions(args) {
   const info = outputBudgetInfo(args);
-  return { maxOutputBytes: info.bytes, capNote: info.capNote };
+  return { maxOutputBytes: info.bytes, capNote: info.capNote, paging: pagesOutput() };
 }
 
 // Copies of one element (a dropdown on three breakpoints) look alike in an
@@ -134,7 +157,12 @@ function similarHint(outline, topLevel) {
 
 // Tells the model the cheapest next step. Raising max_output_bytes is only
 // offered where it cannot push the reply past a client's spill limit.
-function truncationNote(truncated, stashed, readNudged, kind) {
+// paging: the reply is a page of a paged read (figma_inspect in a non-spilling client).
+function truncationNote(truncated, stashed, readNudged, kind, paging) {
+  if (paging && (kind === "inspect" || kind === "inspect-list")) {
+    return `page ${truncated.to} of ${truncated.from} bytes, full depth: call figma_inspect again with the same arguments and offset=next_offset for the next page (no next_offset = nothing left). ` +
+      "Don't re-read with scripts or raise max_output_bytes; fewer node_ids or a depth narrows it.";
+  }
   // An outline cut by depth: re-reading it level by level (depth 4, then 5)
   // or slicing lastResult with a script is a turn per step (bench T1 15.10).
   // props / compare / like / flow / check replies are lists, not an outline: nothing
@@ -151,7 +179,7 @@ function truncationNote(truncated, stashed, readNudged, kind) {
   // (15 such calls in session e6524905) — point at the paged outline instead.
   if (readNudged) {
     return `result shrunk ${truncated.from}→${truncated.to} bytes (cuts marked with …). ` +
-      "Don't slice bridge.state.lastResult turn by turn: the use_instead call reads these nodes in one call and pages with offset (figma_inspect offset=K).";
+      "Don't slice bridge.state.lastResult turn by turn: the use_instead call reads these nodes in one call, and figma_inspect pages long replies.";
   }
   return `result shrunk ${truncated.from}→${truncated.to} bytes (cuts marked with …). ` +
     (stashed
@@ -169,4 +197,4 @@ function resultBudget(budget, envelopeWithoutResult, noteBytes) {
   return Math.max(budget - overhead, 600);
 }
 
-module.exports = { MCP_CLIENT, activeOutputCeiling, outputBudgetInfo, budgetOptions, similarHint, truncationNote, resultBudget };
+module.exports = { MCP_CLIENT, capNoteNoOffset, clientSpillsOutput, isClaudeClient, pagesOutput, defaultOutputBytes, activeOutputCeiling, outputBudgetInfo, budgetOptions, similarHint, truncationNote, resultBudget };

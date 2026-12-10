@@ -256,7 +256,7 @@ async function main() {
     check("max_output_bytes 5000 is capped to the 3900 ceiling (whole envelope, in bytes)",
       Buffer.byteLength(capped.text) <= 3900 && !!capped.body.truncated, Buffer.byteLength(capped.text));
     check("...with a short note saying so",
-      capped.body && /^max_output_bytes capped at 3900: .*offset.*bridge\.state\.lastResult/.test(capped.body.note), capped.body && capped.body.note);
+      capped.body && /^max_output_bytes capped at 3900: .*bridge\.state\.lastResult/.test(capped.body.note) && !/offset/.test(capped.body.note), capped.body && capped.body.note); // T-153: execute_code takes no offset
     const cappedLegacy = await master.tool("figma_execute_code", { code: "big", max_output_chars: 9000 });
     check("the pre-4.2 max_output_chars is capped as well", Buffer.byteLength(cappedLegacy.text) <= 3900 && !!cappedLegacy.body.note, Buffer.byteLength(cappedLegacy.text));
 

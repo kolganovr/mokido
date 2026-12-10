@@ -1,8 +1,8 @@
 const path = require("path");
 const { SERVER_VERSION, FIGMA_DIR } = require("./config");
 const { getActiveTools } = require("./tools");
-const { SERVER_INSTRUCTIONS } = require("./instructions");
-const { MCP_CLIENT, activeOutputCeiling } = require("./budget");
+const { SERVER_INSTRUCTIONS, serverInstructions } = require("./instructions");
+const { MCP_CLIENT, activeOutputCeiling, clientSpillsOutput, defaultOutputBytes } = require("./budget");
 const { handleCallTool } = require("./router");
 const { logError, logExit } = require("./journal");
 
@@ -32,6 +32,18 @@ function startOfficialSdkServer() {
         capabilities: { tools: {} },
         instructions: SERVER_INSTRUCTIONS
       });
+      // The instructions depend on the client (T-153): learn it from initialize.
+      try {
+        const onInit = server._oninitialize && server._oninitialize.bind(server);
+        if (onInit) {
+          server._oninitialize = async (request) => {
+            const info = request && request.params && request.params.clientInfo;
+            MCP_CLIENT.name = info && typeof info.name === "string" ? info.name : null;
+            server._instructions = serverInstructions(clientSpillsOutput());
+            return onInit(request);
+          };
+        }
+      } catch (e) {}
 
       server.setRequestHandler(types.ListToolsRequestSchema, async () => {
         return { tools: getActiveTools() };
@@ -68,7 +80,7 @@ function startUniversalStdioServer() {
     if (method === "initialize") {
       const info = params && params.clientInfo;
       MCP_CLIENT.name = info && typeof info.name === "string" ? info.name : null;
-      console.error(`[figma-mcp] client: ${MCP_CLIENT.name || "unknown"} — output ceiling ${activeOutputCeiling() || "off"}`);
+      console.error(`[figma-mcp] client: ${MCP_CLIENT.name || "unknown"} — output ceiling ${activeOutputCeiling() || "off"}, default ${defaultOutputBytes()} B`);
       sendResponse({
         jsonrpc: "2.0",
         id,
@@ -76,7 +88,7 @@ function startUniversalStdioServer() {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
           serverInfo: { name: "mokido", version: SERVER_VERSION },
-          instructions: SERVER_INSTRUCTIONS
+          instructions: serverInstructions(clientSpillsOutput())
         }
       });
       return;

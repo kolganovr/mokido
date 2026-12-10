@@ -264,7 +264,9 @@ function buildEnvelopeCheck() {
   const info = srv.outputBudgetInfo({ max_output_bytes: 5000 });
   const text = srv.buildStructuredResult({ result: { rows, outline: outline(80) } }, null, { maxOutputBytes: info.bytes, capNote: info.capNote });
   const body = JSON.parse(text);
-  return { ok: Buffer.byteLength(text) <= 3900 && body.note === info.capNote, detail: Buffer.byteLength(text) };
+  // T-153: a tool without `offset` gets the note without the offset advice
+  const noOffset = require("../figma/lib/budget").capNoteNoOffset(info.capNote);
+  return { ok: Buffer.byteLength(text) <= 3900 && body.note === noOffset && !/offset/.test(body.note), detail: [Buffer.byteLength(text), body.note] };
 }
 
 console.log("\n== syntax check before the plugin ==");

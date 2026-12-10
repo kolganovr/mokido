@@ -79,6 +79,13 @@ const ECONOMY = {
   // to spill (see clientSpillsOutput); 0 in the env = never, N = always N.
   outputCeiling: envNumber("FIGMA_MCP_MAX_OUTPUT_CEILING", 3900),
   outputCeilingFromEnv: Number.isFinite(Number(process.env.FIGMA_MCP_MAX_OUTPUT_CEILING)) && process.env.FIGMA_MCP_MAX_OUTPUT_CEILING !== "",
+  // Default reply budget for Claude clients (claude-code, Claude Desktop): they
+  // keep big outputs inline, so 3500 B only multiplied re-reads (T-153, 10.12.2026:
+  // 180 cut replies in 63 logged sessions, median full size 6064 B; at 12000 B 18%
+  // still need a 2nd page, at 3500 B 84% did). Overflow comes as pages (next_offset).
+  // An explicit FIGMA_MCP_MAX_OUTPUT_BYTES still wins for every client.
+  claudeOutputBytes: envNumber("FIGMA_MCP_CLAUDE_OUTPUT_BYTES", 12000),
+  maxOutputBytesFromEnv: ["FIGMA_MCP_MAX_OUTPUT_BYTES", "FIGMA_MCP_MAX_OUTPUT_CHARS"].some(k => process.env[k] !== undefined && process.env[k] !== "" && Number.isFinite(Number(process.env[k]))),
   jobWaitMs: envNumber("FIGMA_MCP_JOB_WAIT_MS", 45000),          // how long figma_job_status blocks by default
   jobWaitMaxMs: 55000,                                           // keep under ~60s client tool timeouts
   reconnectGraceMs: envNumber("FIGMA_MCP_RECONNECT_GRACE_MS", 8000), // wait for a reloading plugin instead of failing

@@ -49,7 +49,7 @@ async function routeTool(name, args = {}) {
             null,
             {
               ...budgetOptions(args),
-              lead: { redirected: `Hand-written read #${guard.n} in a row: your script was NOT run; below is ${guard.call}, which reads the same nodes. Read with figma_inspect (offset=K pages); use figma_execute_code only to change things.` }
+              lead: { redirected: `Hand-written read #${guard.n} in a row: your script was NOT run; below is ${guard.call}, which reads the same nodes. Read with figma_inspect (it pages long replies); use figma_execute_code only to change things.` }
             }
           );
         }

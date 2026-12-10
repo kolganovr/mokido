@@ -232,7 +232,7 @@
             ]
           },
           "truncated": "result shrunk 12590→1517 bytes (cuts marked with …). Full value is in bridge.state.lastResult — next call return just the part you need, e.g. `return bridge.state.lastResult.slice(40, 80)` for an array, or only the keys you need; don't re-run. Return less.",
-          "note": "max_output_bytes capped at 3900: a bigger reply is written to a file (an extra turn) — page with offset, or return a slice of bridge.state.lastResult"
+          "note": "max_output_bytes capped at 3900: a bigger reply is written to a file (an extra turn) — return a slice of bridge.state.lastResult"
         }
       }
     ]

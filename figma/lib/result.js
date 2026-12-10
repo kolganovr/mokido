@@ -1,6 +1,6 @@
 const vm = require("vm");
 const { optimizeFigmaData } = require("../optimizer");
-const { outputBudgetInfo, truncationNote, resultBudget } = require("./budget");
+const { outputBudgetInfo, truncationNote, resultBudget, capNoteNoOffset } = require("./budget");
 const { ECONOMY } = require("./config");
 const { classifyServerCode, withServerHint, toJson } = require("./hints");
 const { errorLocation } = require("./jobs");
@@ -81,7 +81,8 @@ function buildStructuredResult(response, extra, options = {}) {
     if (options.images.skipped) rest.images_skipped = `${options.images.skipped} more image(s) not sent (max ${ECONOMY.maxImages} per call) — capture those nodes separately if you need them.`;
     if (options.images.errors.length) rest.image_errors = options.images.errors;
   }
-  if (options.capNote) rest.note = options.capNote;
+  const offsetable = options.kind === "inspect" || options.kind === "inspect-list";
+  if (options.capNote) rest.note = offsetable ? options.capNote : capNoteNoOffset(options.capNote);
   if (extra) Object.assign(rest, extra);
 
   // `lead` fields (the read nudge) go BEFORE result: the first thing the model
@@ -89,13 +90,19 @@ function buildStructuredResult(response, extra, options = {}) {
   const lead = options.lead || null;
   const stashed = !!(response && response.resultStashed);
   const readNote = !!(lead && (lead.use_instead || lead.redirected));
-  const noteBytes = byteLength(toJson(truncationNote({ from: 9999999, to: 9999999 }, stashed, readNote, options.kind))) + 16;
+  // Only figma_inspect takes `offset` (T-153): any other tool's reply names no
+  // offset, and only its pages come at full depth with next_offset.
+  const paging = offsetable && options.paging === true;
+  const noteBytes = byteLength(toJson(truncationNote({ from: 9999999, to: 9999999 }, stashed, readNote, options.kind, paging))) + 16 +
+    (paging ? 24 : 0); // ,"next_offset":NNNNNN
   const shrunk = shrinkToBudget(
     response && response.result !== undefined ? compressValidationDeep(response.result) : null,
-    resultBudget(budget, lead ? Object.assign({}, lead, rest) : rest, noteBytes)
+    resultBudget(budget, lead ? Object.assign({}, lead, rest) : rest, noteBytes),
+    { paging, offsetable }
   );
   const envelope = Object.assign({ ok: true }, lead || {}, { result: shrunk.value });
-  if (shrunk.truncated) envelope.truncated = truncationNote(shrunk.truncated, stashed, readNote, options.kind);
+  if (shrunk.truncated) envelope.truncated = truncationNote(shrunk.truncated, stashed, readNote, options.kind, paging);
+  if (paging && shrunk.truncated && Number.isFinite(shrunk.next)) envelope.next_offset = shrunk.next;
   return toJson(Object.assign(envelope, rest));
 }
 
@@ -179,9 +186,10 @@ const NARROW_HINT = " Narrow the query (query/limit/collection_name/node_ids) to
 function jsonResult(value, args) {
   const noteBytes = byteLength(truncationNote({ from: 9999999, to: 9999999 }, false) + NARROW_HINT) + 16;
   const info = outputBudgetInfo(args);
-  const shrunk = shrinkToBudget(value, resultBudget(info.bytes, info.capNote ? { note: info.capNote } : {}, noteBytes));
+  const capNote = capNoteNoOffset(info.capNote);
+  const shrunk = shrinkToBudget(value, resultBudget(info.bytes, capNote ? { note: capNote } : {}, noteBytes), { offsetable: false });
   const body = { ok: true, result: shrunk.value };
-  if (info.capNote) body.note = info.capNote;
+  if (capNote) body.note = capNote;
   if (shrunk.truncated) body.truncated = truncationNote(shrunk.truncated, false) + NARROW_HINT;
   return { content: [{ type: "text", text: toJson(body) }] };
 }

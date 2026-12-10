@@ -161,7 +161,7 @@
         "compact_json": true,
         "json": {
           "ok": true,
-          "redirected": "Hand-written read #2 in a row: your script was NOT run; below is figma_inspect {\"node_ids\":[\"1:2\"],\"depth\":0}, which reads the same nodes. Read with figma_inspect (offset=K pages); use figma_execute_code only to change things.",
+          "redirected": "Hand-written read #2 in a row: your script was NOT run; below is figma_inspect {\"node_ids\":[\"1:2\"],\"depth\":0}, which reads the same nodes. Read with figma_inspect (it pages long replies); use figma_execute_code only to change things.",
           "result": {
             "outline": "FRAME \"Section\" #1:1 1440x900 @0,0\n  FRAME \"Dropdown\" #1:10 320x48 @0,0 [H gap8 pad12] fill:#FFFFFF r8\n  FRAME \"Dropdown\" #1:11 320x48 @0,60 [H gap8 pad12] fill:#F5F0FF r8\n  FRAME \"Dropdown\" #1:12 320x48 @0,120 [H gap8 pad12] fill:#E0E0E0 r8"
           }

@@ -90,8 +90,16 @@ function depthMarker(run, k) {
 //     "… +N more lines (T total) — pass offset=K".
 // A leading "… lines 0–B skipped" header (figma_inspect's offset) is kept and
 // shifts the K numbering so offset always counts ORIGINAL lines.
-function fitLines(text, budget) {
-  if (jsonStringCost(text) <= budget) return { text, ok: true };
+// opts.paging (T-153, clients that keep big replies inline): skip step 1 —
+// every line keeps its full depth and the rest comes as the next page; a page
+// left under PAGE_FILL of the budget by one long line takes that line cut.
+// opts.offsetable === false (a tool without `offset`, e.g. figma_execute_code):
+// the marker names no offset. -> also `next`: the original line index the
+// next page starts at (only when lines were cut and offsetable).
+const PAGE_FILL = 0.8;
+function fitLines(text, budget, opts = {}) {
+  if (jsonStringCost(text) <= budget) return { text, ok: true, next: null };
+  const offsetable = opts.offsetable !== false;
   let head = "", base = 0, body = text;
   const skipped = /^… lines 0–(\d+) skipped\n/.exec(text);
   if (skipped) { head = skipped[0]; base = Number(skipped[1]) + 1; body = text.slice(head.length); }
@@ -112,7 +120,7 @@ function fitLines(text, budget) {
   const maxLv = items.reduce((m, it) => Math.max(m, it.lv), 0);
   const roots = items.filter(it => it.lv === 0).length;
   const minKeep = roots <= 1 ? 2 : 1; // never collapse below this level
-  for (let k = maxLv; k >= minKeep; k--) {
+  for (let k = opts.paging ? 0 : maxLv; k >= minKeep; k--) {
     const collapsed = [];
     let run = null;
     for (const it of items) {
@@ -126,20 +134,34 @@ function fitLines(text, budget) {
     }
     if (run) collapsed.push(depthMarker(run, k));
     list = collapsed;
-    if (costOf(list) <= budget) return { text: head + list.map(it => it.t).join("\n"), ok: true };
+    if (costOf(list) <= budget) return { text: head + list.map(it => it.t).join("\n"), ok: true, next: null };
   }
 
   // 2. cut the tail on a line boundary
   const moreLine = (it) => {
     const first = base + it.i;
-    return `… +${total - first} more lines (${total} total) — pass offset=${first}`;
+    if (!offsetable) return `… +${total - first} more lines (${total} total)`;
+    return opts.paging
+      ? `… +${total - first} more lines (${total} total) — next page: offset=${first}`
+      : `… +${total - first} more lines (${total} total) — pass offset=${first}`;
   };
+  const nextOf = (it) => (offsetable ? base + it.i : null);
   let used = headCost;
   const prefix = []; // bytes of the first n lines, each followed by "\n"
   for (const it of list) { used += it.cost + NL; prefix.push(used); }
   for (let n = list.length - 1; n >= 1; n--) {
     if (prefix[n - 1] + jsonStringCost(moreLine(list[n])) <= budget) {
-      return { text: head + list.slice(0, n).map(it => it.t).join("\n") + "\n" + moreLine(list[n]), ok: true };
+      // Paging: one long line right after the page would leave it underfilled —
+      // take that line cut to the room left (it counts as delivered).
+      if (opts.paging && n + 1 < list.length && prefix[n - 1] < PAGE_FILL * budget) {
+        const marker = moreLine(list[n + 1]);
+        const room = budget - prefix[n - 1] - NL - jsonStringCost(marker);
+        const cut = cutLine(list[n].t, room);
+        if (cut) {
+          return { text: head + list.slice(0, n).map(it => it.t).join("\n") + "\n" + cut + "\n" + marker, ok: true, next: nextOf(list[n + 1]) };
+        }
+      }
+      return { text: head + list.slice(0, n).map(it => it.t).join("\n") + "\n" + moreLine(list[n]), ok: true, next: nextOf(list[n]) };
     }
   }
   // Not even one whole line plus the marker: cut the first line by bytes.
@@ -152,7 +174,22 @@ function fitLines(text, budget) {
   }
   if (lo > 0 && /[\uD800-\uDBFF]/.test(list[0].t[lo - 1])) lo -= 1;
   const first = list[0].t.slice(0, lo);
-  return { text: head + first + (marker ? "\n" + marker : "…"), ok: false };
+  return { text: head + first + (marker ? "\n" + marker : "…"), ok: false, next: list.length > 1 ? nextOf(list[1]) : null };
+}
+
+// A line cut to `room` JSON bytes with a "…(+N chars)" tail, or null when not
+// even a useful start (40 bytes) fits.
+function cutLine(line, room) {
+  const tailRoom = room - 16;
+  if (tailRoom < 40) return null;
+  let lo = 0, hi = line.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (jsonStringCost(line.slice(0, mid)) <= tailRoom) lo = mid; else hi = mid - 1;
+  }
+  if (lo > 0 && /[\uD800-\uDBFF]/.test(line[lo - 1])) lo -= 1;
+  if (lo >= line.length) return line;
+  return line.slice(0, lo) + `…(+${line.length - lo} chars)`;
 }
 
 function byteLength(text) {
@@ -198,17 +235,19 @@ function bestStructuralFit(value, maxBytes) {
   return best;
 }
 
-// -> { value, truncated: null | { from, to } } in UTF-8 bytes; maxBytes <= 0 disables.
-function shrinkToBudget(value, maxBytes) {
+// -> { value, truncated: null | { from, to }, next } in UTF-8 bytes; maxBytes <= 0 disables.
+// opts { paging, offsetable } go to fitLines; `next` is the smallest line index
+// a cut multi-line string continues at (null: nothing cut by lines, or not offsetable).
+function shrinkToBudget(value, maxBytes, opts = {}) {
   let full;
   try { full = toJson(value); } catch (e) { full = String(value); }
-  if (!(maxBytes > 0) || full === undefined) return { value, truncated: null };
+  if (!(maxBytes > 0) || full === undefined) return { value, truncated: null, next: null };
   const fullBytes = byteLength(full);
-  if (fullBytes <= maxBytes) return { value, truncated: null };
+  if (fullBytes <= maxBytes) return { value, truncated: null, next: null };
   if (typeof value === "string") {
     if (value.indexOf("\n") !== -1) {
-      const fit = fitLines(value, Math.max(0, maxBytes - 2));
-      return { value: fit.text, truncated: { from: fullBytes, to: byteLength(toJson(fit.text)) } };
+      const fit = fitLines(value, Math.max(0, maxBytes - 2), opts);
+      return { value: fit.text, truncated: { from: fullBytes, to: byteLength(toJson(fit.text)) }, next: fit.next };
     }
     const cut = cutToBytes(value, Math.max(0, maxBytes - 24));
     return { value: cut + `…(+${value.length - cut.length} chars)`, truncated: { from: fullBytes, to: maxBytes } };
@@ -222,36 +261,38 @@ function shrinkToBudget(value, maxBytes) {
   try { pruneValue(value, SHRINK_LEVELS[0], 0, probe, { left: 200000 }); } catch (e) { if (e !== PRUNE_OVER) throw e; probed = false; }
   if (probed && probe.length === 0) {
     const best = bestStructuralFit(value, maxBytes);
-    if (best) return { value: best.value, truncated: { from: fullBytes, to: best.bytes } };
+    if (best) return { value: best.value, truncated: { from: fullBytes, to: best.bytes }, next: null };
   }
   let fallback = null;
   for (const lvl of SHRINK_LEVELS) {
     const slots = [];
     const pruned = pruneValue(value, lvl, 0, slots);
     let allFit = true;
+    let next = null;
     if (slots.length) {
       // Whatever the rest of the value leaves is shared between the multi-line
       // strings, smallest first, so a short one is never cut for a long one.
       let avail = maxBytes - byteLength(toJson(pruned));
       const order = slots.slice().sort((a, b) => a.text.length - b.text.length);
       order.forEach((slot, idx) => {
-        const fit = fitLines(slot.text, Math.max(0, Math.floor(avail / (order.length - idx))));
+        const fit = fitLines(slot.text, Math.max(0, Math.floor(avail / (order.length - idx))), opts);
         slot.fitted = fit.text;
         if (!fit.ok) allFit = false;
+        if (fit.next !== null && fit.next !== undefined && (next === null || fit.next < next)) next = fit.next;
         avail -= jsonStringCost(fit.text);
       });
       for (const slot of slots) slot.set(slot.fitted);
     }
     const bytes = byteLength(toJson(pruned));
     if (bytes <= maxBytes) {
-      const res = { value: pruned, truncated: { from: fullBytes, to: bytes } };
+      const res = { value: pruned, truncated: { from: fullBytes, to: bytes }, next };
       if (allFit) return res;
       fallback = fallback || res; // a first line had to be cut: try a level that shrinks the rest more
     }
   }
   if (fallback) return fallback;
   // Nothing structural fits (thousands of top-level keys, say): plain cut.
-  return { value: cutToBytes(full, maxBytes) + "…", truncated: { from: fullBytes, to: maxBytes } };
+  return { value: cutToBytes(full, maxBytes) + "…", truncated: { from: fullBytes, to: maxBytes }, next: null };
 }
 
 module.exports = { fitLines, byteLength, cutToBytes, shrinkToBudget };

@@ -20,7 +20,7 @@ const MACRO_SIGNATURES = {
   setProps: "bridge.setProps(instance, { Name: value }) - component properties by readable name ('Label' matches 'Label#12:3'); INSTANCE_SWAP takes a component node or id; returns the instance.",
   setText: "await bridge.setText(root, { layerNameOrId: 'text' }) or bridge.setText(textNodeOrId, 'text') - loads all fonts and sets TEXT layers found by id or exact name under root, KEEPING font styles by words - font, size, colour, decoration, letter spacing (first word keeps its style, the tail from the first space keeps its own; more styles: word by word, extra words take the last). Replace text with it, never with `characters =` (that flattens mixed fonts) or a per-character getRangeFontName loop. Returns { set: [ids] }.",
   replaceWithInstance: "await bridge.replaceWithInstance(target, component, { props, text, keepSize: false, remove: true }) - instance of a COMPONENT / COMPONENT_SET / id in target's slot; returns the instance.",
-  shift: "bridge.shift(nodesOrIds, { dx: 0, dy: 0 }) - moves nodes by an offset; returns the count.",
+  shift: "bridge.shift(nodesOrIds, { dx: 0, dy: 0 }) - moves nodes by dx/dy; returns the count.",
   moveInto: "bridge.moveInto(nodesOrIds, container, { layout: 'none' | 'row' | 'column', gap: 100, padding: 0 }) - reparents nodes; returns ids.",
   fitSection: "bridge.fitSection(section, { padding: 100 }) - resizes a SECTION/FRAME to its children + padding; returns the section.",
   setPosition: "bridge.setPosition(node, x, y) - sets x/y, or explains why not (inside an INSTANCE: use AutoLayout)."
@@ -111,7 +111,7 @@ function guardRefusal(guard) {
     ? { ok: false, code: "PAGE_SCAN_BLOCKED", error: "Not run. " + PAGE_SCAN_NOTE, use_instead: guard.call + (guard.reason === "reactions" ? " — pick the section id from a view:\"map\" call if you don't have it" : "") }
     : {
         ok: false, code: "READ_REFUSED",
-        error: `Not run: hand-written read #${guard.n} in a row, and no result comes back for those. Call ${guard.call} (long replies page with offset=K), or make the whole change in ONE figma_execute_code. A script that is not a read: add the comment /* run-anyway */.`,
+        error: `Not run: hand-written read #${guard.n} in a row, and no result comes back for those. Call ${guard.call} (it pages long replies), or make the whole change in ONE figma_execute_code. A script that is not a read: add the comment /* run-anyway */.`,
         use_instead: guard.call
       };
   return { isError: true, content: [{ type: "text", text: toJson(body) }] };
@@ -135,8 +135,8 @@ function readNudge(code, response) {
   const call = "figma_inspect " + JSON.stringify(args);
   const n = READ_STATE.streak;
   let text = kind === "stash"
-    ? `${call} — slicing bridge.state.lastResult costs a model turn per slice; this returns the tree as an outline, paged with offset=K.`
-    : `${call} — reads the same nodes in ONE call (${WHAT_YOU_GET[args.view || (args.props ? "props" : "outline")]}), every id at once; a long reply pages with offset=K.`;
+    ? `${call} — slicing bridge.state.lastResult costs a model turn per slice; this returns the tree as an outline, in pages.`
+    : `${call} — reads the same nodes in ONE call (${WHAT_YOU_GET[args.view || (args.props ? "props" : "outline")]}), every id at once; a long reply comes in pages.`;
   text += ` Hand-written read #${n} in a row: each is a full model turn that re-sends the whole conversation.`;
   if (n >= 3) text += " Next: one figma_inspect for everything still unknown, then ONE figma_execute_code that makes the whole change and returns only ids/flags.";
   if (!READ_STATE.capsShown) {
