@@ -9,7 +9,7 @@ const { TOOLS_REST } = require("./tools-rest");
 const TOOLS = [...TOOLS_CORE, ...TOOLS_EXTENDED, ...TOOLS_REST];
 
 // ==========================================================================
-// Tool tiers — which of the 23 defined tools are actually SENT to the model.
+// Tool tiers — which of the 25 defined tools are actually SENT to the model.
 // A longer tools/list costs every single turn (every schema is re-sent) and
 // makes tool SELECTION worse, not just more expensive, so the surface is
 // trimmed by what's actually usable in this server's current configuration:

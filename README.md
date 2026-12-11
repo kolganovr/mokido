@@ -13,7 +13,7 @@ canvas, then closes the loop by handing the rendered PNG back to the model for v
 [![MCP](https://img.shields.io/badge/MCP-JSON--RPC%202.0-8b5cf6.svg)](https://modelcontextprotocol.io/)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-green.svg)](https://nodejs.org)
 [![Dependencies](https://img.shields.io/badge/npm%20dependencies-0-brightgreen.svg)](#engineering-notes)
-[![Tools](https://img.shields.io/badge/MCP%20tools-21-6366f1.svg)](#tool-reference)
+[![Tools](https://img.shields.io/badge/MCP%20tools-15%20live%20%2B%207%20REST-6366f1.svg)](#tool-reference)
 [![Works on](https://img.shields.io/badge/Figma%20plan-Free%20included-F24E1E.svg)](#how-its-different)
 
 [![kolganovr/mokido MCP server](https://glama.ai/mcp/servers/kolganovr/mokido/badges/score.svg)](https://glama.ai/mcp/servers/kolganovr/mokido)
@@ -309,16 +309,16 @@ to what's actually usable:
 
 | Tier | Count | Registered when |
 |---|:---:|---|
-| **Core** | 9 | always |
+| **Core** | 10 | always |
 | **Extended** | 5 | always |
 | **REST** | 7 | only with `FIGMA_PERSONAL_ACCESS_TOKEN` set |
 | **Legacy** | 3 | only with `FIGMA_MCP_LEGACY_TOOLS=1` |
 
-Without a REST token an agent sees **14 tools instead of 21** — and never wastes a call on
+Without a REST token an agent sees **15 tools instead of 22** — and never wastes a call on
 something that would only return `REST_TOKEN_MISSING`.
 
 <details>
-<summary><b>All 24 tools (21 + 3 legacy)</b></summary>
+<summary><b>All 25 tools (22 + 3 legacy)</b></summary>
 
 #### Core — live canvas
 
@@ -331,6 +331,7 @@ something that would only return `REST_TOKEN_MISSING`.
 | `figma_find_components` | Cached, tokenized, fuzzy component search — variants, properties, keys. |
 | `figma_insert_component_instance` | Instantiate a component/variant, apply text overrides, place into AutoLayout. |
 | `figma_insert_svg` | Insert raw SVG with proportional scaling, recoloring, optional component wrapping. |
+| `figma_html` | Build a screen from one HTML file: flex/grid become Auto Layout, `var(--token)` binds variables, `data-component` places instances; `widths` makes a frame per breakpoint. |
 | `figma_get_variables` | Variable collections, modes, and token values. |
 | `figma_rollback` | Undo a previous write call's checkpoint. |
 
