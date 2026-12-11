@@ -69,6 +69,7 @@ const TOOLS_CORE = [
         },
         node_id: { type: "string", description: "Alias of node_ids for one id." },
         ids: { type: "array", items: { type: "string" }, description: "Alias of node_ids." },
+        mode: { type: "string", description: "Alias: \"context\" = context: true; \"map\" / \"table\" / \"flow\" = view." },
         depth: {
           type: "number",
           description: "Outline levels below each node (0 = the nodes only, max 6). Omit it: the outline goes as deep as fits the reply."
@@ -192,6 +193,7 @@ const TOOLS_CORE = [
           type: "string",
           description: "Optional comma-separated list of Figma node IDs to screenshot (e.g. '123:456, 123:457'). If omitted, captures current selection or entire page."
         },
+        node_id: { type: "string", description: "Alias of node_ids for one id." },
         scale: {
           type: "number",
           description: "Export resolution scale factor (default: 1)."

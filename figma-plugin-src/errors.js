@@ -51,7 +51,24 @@ const BRIDGE_ERROR_HINTS = [
           "use them instead of raw figma.root.setPluginData for large payloads."
   },
   {
-    test: /is not defined|is not a function|Cannot read propert/i,
+    // T-166: "cannot read property 'x' of undefined" was labelled SCOPE_LOST;
+    // in the logs it was a missing node / child / field every time.
+    test: /cannot read propert/i,
+    code: "UNDEFINED_VALUE",
+    hint: "A value used on this line is undefined or null - not a lost scope. Usually a node that is not there: " +
+          "figma.getNodeByIdAsync returned null (wrong or deleted id; componentize / flatten give new ids), findOne / findChild " +
+          "found nothing, children[i] is past the end, or a field the previous result (bridge.state.lastResult) does not have. " +
+          "Check the id with figma_inspect, or guard it: if (!node) return 'missing ' + id."
+  },
+  {
+    test: /(?:^|[\s'"(])[\w$]+(?:\.[\w$]+)+ is not a function|^(?:TypeError:\s*)?not a function/i,
+    code: "NOT_A_FUNCTION",
+    hint: "Something called on this line is not a function: a misspelled Figma API or bridge method (return bridge.info() lists the helpers), " +
+          "a property used as a method, or a node that cannot hold children (appendChild on a TEXT). " +
+          "Helpers from an earlier call don't survive either: each call is a fresh scope, keep them with bridge.define + bridge.require."
+  },
+  {
+    test: /is not defined|is not a function/i,
     code: "SCOPE_LOST",
     hint: "Every call runs in a fresh scope, so helpers from a previous figma_execute_code call are gone, and " +
           "anything declared through eval() never existed at all. Persist reusable code with " +

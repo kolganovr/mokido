@@ -227,6 +227,31 @@ for (const [msg, re] of cases) {
   else check("no hint for unknown error", out.hint === null, out.hint);
 }
 
+// T-166: in Claude sessions 01-10.12 all 6 SCOPE_LOST replies were a plain
+// undefined value (a node not found, children[i] past the end), not a lost
+// helper; the scope hint sent the agent the wrong way.
+console.log("\n== error codes: undefined value is not a lost scope (T-166) ==");
+{
+  const codeOf = (msg) => enrichBridgeError(new Error(msg));
+  for (const msg of [
+    "cannot read property 'type' of undefined",
+    "cannot read property of undefined",
+    "Cannot read properties of null (reading 'remove')",
+    "TypeError: Cannot read properties of undefined (reading 'filter')"
+  ]) {
+    const out = codeOf(msg);
+    check("UNDEFINED_VALUE for: " + msg.slice(0, 48), out.code === "UNDEFINED_VALUE" && /getNodeByIdAsync/.test(out.hint) && /not a lost scope/.test(out.hint), out);
+  }
+  for (const msg of ["ReferenceError: mk is not defined", "'indexLibrary' is not defined", "fix is not a function"]) {
+    const out = codeOf(msg);
+    check("SCOPE_LOST stays for: " + msg, out.code === "SCOPE_LOST" && /bridge.define/.test(out.hint), out);
+  }
+  for (const msg of ["not a function", "parent.appendChild is not a function", "TypeError: n.setReactions is not a function"]) {
+    const out = codeOf(msg);
+    check("NOT_A_FUNCTION for: " + msg, out.code === "NOT_A_FUNCTION" && /bridge\.info\(\)/.test(out.hint), out);
+  }
+}
+
 console.log("\n== checkpoint journal: modification tracking & rollback ==");
 {
   const cp1 = bridge.checkpoint("No-op");

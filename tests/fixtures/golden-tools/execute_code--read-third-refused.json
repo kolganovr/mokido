@@ -15,7 +15,7 @@
         "json": {
           "ok": false,
           "code": "READ_REFUSED",
-          "error": "Not run: hand-written read #3 in a row, and no result comes back for those. Call figma_inspect {\"node_ids\":[\"1:2\"],\"depth\":0} (it pages long replies), or make the whole change in ONE figma_execute_code. A script that is not a read: add the comment /* run-anyway */.",
+          "error": "Not run, nothing was read: hand-written read #3 in a row, each a full model turn. Call figma_inspect {\"node_ids\":[\"1:2\"],\"depth\":0} (it pages long replies), or make the whole change in ONE figma_execute_code. Add the comment /* run-anyway */ only if the script writes, or figma_inspect cannot return what it needs (other pages, variables, computed totals).",
           "use_instead": "figma_inspect {\"node_ids\":[\"1:2\"],\"depth\":0}"
         }
       }

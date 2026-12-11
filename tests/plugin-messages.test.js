@@ -541,7 +541,7 @@ sc("execute-error-plain-throw-with-line", async (c) => {
 sc("execute-error-reference-error-gets-scope-hint", async (c) => {
   await c.exec(L("const kit = 1;", "  return helperFromAnotherCall(kit);"));
 });
-sc("execute-error-null-node-gets-scope-hint", async (c) => { await c.exec("figma.getNodeById('9:9').remove();"); });
+sc("execute-error-null-node-gets-undefined-value-hint", async (c) => { await c.exec("figma.getNodeById('9:9').remove();"); });
 sc("execute-error-syntax", async (c) => { await c.exec("const = ;"); });
 sc("execute-error-top-level-import", async (c) => { await c.exec("import x from 'y';"); });
 sc("execute-error-unbalanced-parenthesis", async (c) => { await c.exec("function f( { return 1; }"); });

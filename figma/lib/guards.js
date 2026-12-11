@@ -111,7 +111,7 @@ function guardRefusal(guard) {
     ? { ok: false, code: "PAGE_SCAN_BLOCKED", error: "Not run. " + PAGE_SCAN_NOTE, use_instead: guard.call + (guard.reason === "reactions" ? " — pick the section id from a view:\"map\" call if you don't have it" : "") }
     : {
         ok: false, code: "READ_REFUSED",
-        error: `Not run: hand-written read #${guard.n} in a row, and no result comes back for those. Call ${guard.call} (it pages long replies), or make the whole change in ONE figma_execute_code. A script that is not a read: add the comment /* run-anyway */.`,
+        error: `Not run, nothing was read: hand-written read #${guard.n} in a row, each a full model turn. Call ${guard.call} (it pages long replies), or make the whole change in ONE figma_execute_code. Add the comment /* run-anyway */ only if the script writes, or figma_inspect cannot return what it needs (other pages, variables, computed totals).`,
         use_instead: guard.call
       };
   return { isError: true, content: [{ type: "text", text: toJson(body) }] };

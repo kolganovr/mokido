@@ -283,6 +283,7 @@ const TOOLS_EXTENDED = [
           type: "string",
           description: "Comma-separated node IDs to read. Omit to read the top-level frames of the current page."
         },
+        node_id: { type: "string", description: "Alias of node_ids for one id." },
         format: {
           type: "string",
           enum: ["jsx", "tree", "json"],

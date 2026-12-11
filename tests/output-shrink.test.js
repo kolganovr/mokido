@@ -374,6 +374,8 @@ console.log("\n== 4.2.5: read guard, page scans, componentize, validation errors
   const rb = JSON.parse(refusal.content[0].text);
   check("refusal: isError, READ_REFUSED, names the call and the run-anyway escape, no result",
     refusal.isError === true && rb.code === "READ_REFUSED" && /figma_inspect/.test(rb.use_instead) && /run-anyway/.test(rb.error) && !("result" in rb), rb);
+  check("T-166: refusal says nothing was read and when run-anyway is right",
+    /nothing was read/.test(rb.error) && /cannot return/.test(rb.error) && !/no result comes back/.test(rb.error), rb.error);
   check("guard: /* run-anyway */ lifts it", srv.readGuard(READ_B + " /* run-anyway */") === null);
   check("guard: writes and cheap reads are never held", srv.readGuard(WRITE) === null && srv.readGuard(`return bridge.summarize("1:2", { depth: 2 });`) === null);
   srv.resetReadStreak();

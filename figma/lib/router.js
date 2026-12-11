@@ -16,6 +16,7 @@ const { SLOW_CALL_HINT, rewriteComponentize, fontLoadLint } = require("./classif
 const { OVERLAY_LINKED, linkedOverlay, unlinkCheckpoint, callFile, OVERLAY_HEADER_RE, OVERLAY_HEADER_DONE } = require("./overlay");
 const { macroGuard, readGuard, guardRefusal, resetReadStreak } = require("./guards");
 const { postWrite } = require("./post-write");
+const { normalizeToolArgs, withArgNotes } = require("./args");
 
 async function routeTool(name, args = {}) {
   try {
@@ -617,8 +618,10 @@ async function routeTool(name, args = {}) {
 
 // The one entry point: the routed answer plus, when a job finished after nobody was
 // waiting, the late_result block as its first content item (see late.js).
+// Argument names are normalized first (T-166): aliases mapped, unknown ones named in the reply.
 async function handleCallTool(name, args = {}) {
-  return attachLate(await routeTool(name, args), name, args, takeLate);
+  const norm = normalizeToolArgs(name, args || {});
+  return withArgNotes(attachLate(await routeTool(name, norm.args), name, norm.args, takeLate), norm.notes);
 }
 
 module.exports = { handleCallTool };

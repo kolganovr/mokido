@@ -82,7 +82,7 @@ Your code is compiled by the plugin as `new AsyncFunction('figma', 'ensureFont',
 - `bridge.setPosition(node, x, y)` — `x`/`y` of a node inside an `INSTANCE` cannot be set (`relative-transform` is not overridable). The wrapper fails early and names the remedy: position through AutoLayout alignment, or edit the master component.
 
 ### When failures come back
-Errors carry `line` / `column` / `at` when known, and a `HINT:` line whenever the bridge recognises the failure mode (unloaded font, instance override, stale node id, hugging AutoLayout resize, `pluginData` limits, "helper from my last call is not defined"). Read the hint before retrying.
+Errors carry `line` / `column` / `at` when known, and a `HINT:` line whenever the bridge recognises the failure mode (unloaded font, instance override, stale node id, hugging AutoLayout resize, `pluginData` limits, "helper from my last call is not defined" = `SCOPE_LOST`, a value that is undefined or null such as a node that was not found = `UNDEFINED_VALUE`, a call on something that is not a function = `NOT_A_FUNCTION`). Read the hint before retrying. An argument name a tool does not take is named in the reply (`ignored_args`), with the one to use.
 
 ### Changing the runtime
 The contract tests pin this behaviour (the main ones are listed here; `tests/` has more); run the ones relevant to what you touched (or all of them — each finishes in well under a second, except `mcp-protocol.test.js` which spawns real server processes):

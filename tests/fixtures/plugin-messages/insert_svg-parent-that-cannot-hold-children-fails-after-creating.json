@@ -14,8 +14,8 @@
      "id": "v1",
      "success": false,
      "description": "Insert SVG \"Vector\"",
-     "error": "parent.appendChild is not a function\n\nHINT: Every call runs in a fresh scope, so helpers from a previous figma_execute_code call are gone, and anything declared through eval() never existed at all. Persist reusable code with bridge.define(\"kit\", \"...; module.exports = { helper }\") and reload it via bridge.require(\"kit\").",
-     "code": "SCOPE_LOST",
+     "error": "parent.appendChild is not a function\n\nHINT: Something called on this line is not a function: a misspelled Figma API or bridge method (return bridge.info() lists the helpers), a property used as a method, or a node that cannot hold children (appendChild on a TEXT). Helpers from an earlier call don't survive either: each call is a fresh scope, keep them with bridge.define + bridge.require.",
+     "code": "NOT_A_FUNCTION",
      "startTime": 4
     }
    ]
