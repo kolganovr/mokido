@@ -16,6 +16,8 @@ canvas, then closes the loop by handing the rendered PNG back to the model for v
 [![Tools](https://img.shields.io/badge/MCP%20tools-21-6366f1.svg)](#tool-reference)
 [![Works on](https://img.shields.io/badge/Figma%20plan-Free%20included-F24E1E.svg)](#how-its-different)
 
+[![kolganovr/mokido MCP server](https://glama.ai/mcp/servers/kolganovr/mokido/badges/score.svg)](https://glama.ai/mcp/servers/kolganovr/mokido)
+
 </div>
 
 ---
@@ -517,6 +519,10 @@ Comparison reflects publicly documented behaviour as of August 2026. Alternative
 developed — verify current capabilities before making a decision on this table alone.
 
 ---
+
+## Glama listing
+
+Mokido is listed on Glama: [glama.ai/mcp/servers/kolganovr/mokido](https://glama.ai/mcp/servers/kolganovr/mokido). There you can browse the server's tools and check its quality score, and try it in the [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
 
 ## License
 
