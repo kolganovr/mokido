@@ -323,7 +323,7 @@ function likeNodes(refList, rootList, opts) {
     const roots = (rootList && rootList.length ? rootList : [topSectionOf(ref)]).map(readNode).filter(Boolean);
     const copies = findCopies(ref, roots, limit);
     const comp = ref.type === "INSTANCE" ? componentRootOf(ref) : null;
-    // Screen names share a long prefix ("Сервисы / Распределение / … / 1366"):
+    // Screen names share a long prefix ("Catalog / Filters / … / 1440"):
     // say it once in the header, keep only the rest per copy.
     const screens = copies.map(screenOf);
     const names = screens.filter(Boolean).map(x => x.name);
