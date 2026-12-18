@@ -2,6 +2,8 @@
 
 # ⚡ Mokido
 
+**English** · [Русский](README.ru.md)
+
 **MCP server for Figma design. Let an AI agent design in Figma — and actually see what it drew.**
 
 <sub>Formerly `figma-mcp-bridge` (`@kolganovr/figma-mcp-bridge` on npm). Old links redirect here.</sub>
@@ -22,9 +24,9 @@ canvas, then closes the loop by handing the rendered PNG back to the model for v
 
 ---
 
-![Claude Code builds a sign-up screen in Figma from a design system through Mokido](assets/demo.gif)
+![Claude Code builds a design system, desktop and mobile landing page, and switches to light mode in Figma through Mokido](assets/demo.gif)
 
-*One prompt, two screens: the agent reads your design system, builds them live in the file you have open, checks its own screenshot and fixes the layout. 56 seconds of real time, sped up.*
+*From a blank canvas to a design system (19 variables, 11 styles, 4 components), desktop landing page, redesign from feedback, 390px mobile version, and a light theme switch via Variables — checking its own screenshots along the way. 7m 53s of real work, sped up.*
 
 ---
 
@@ -40,16 +42,16 @@ And none of them answer the question that actually matters after a write: **did 
 An agent that draws a card, gets back `{"ok": true}`, and moves on has no way to notice that its
 text overflowed, its contrast failed, or its frame landed on top of someone else's work.
 
-This bridge closes that loop, and adds the safety rails an autonomous agent needs to be trusted
+Mokido closes that loop, and adds the safety rails an autonomous agent needs to be trusted
 with a real design file.
 
 ---
 
 ## How it's different
 
-| | **This bridge** | [Figma Dev Mode MCP](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server) (official) | [Framelink](https://github.com/GLips/Figma-Context-MCP) | [Talk to Figma](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) |
+| | **Mokido** | [Figma Dev Mode MCP](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server) (official) | [Framelink](https://github.com/GLips/Figma-Context-MCP) | [Talk to Figma](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) |
 |---|:---:|:---:|:---:|:---:|
-| **Writes to the canvas** | ✅ arbitrary JS in the sandbox | ✅ code-to-canvas | ❌ read-only | ✅ fixed command set |
+| **Writes to the canvas** | ✅ arbitrary JS + HTML→Figma (`figma_html`) | ✅ code-to-canvas | ❌ read-only | ✅ fixed command set |
 | **Visual feedback loop** | ✅ auto-framed PNG on any write (`capture: true`) | ⚠️ separate screenshot call | ❌ | ❌ |
 | **Undo the agent's work** | ✅ `figma_rollback` | ❌ | n/a | ❌ |
 | **Works on the Figma Free plan** | ✅ | ❌ Dev/Full seat, paid plan[¹](#sources) | ✅ | ✅ |
@@ -62,7 +64,7 @@ with a real design file.
 
 **The short version:** Framelink is the best choice if you only want to turn an existing design
 into code. The official server is the safest choice if you're already on a paid Figma plan and
-want Code Connect. **This bridge is for the case where the agent is doing the designing** — where
+want Code Connect. **Mokido is for the case where the agent is doing the designing** — where
 it needs to write freely, check its own work, and be undoable when it gets it wrong.
 
 ---
@@ -125,7 +127,7 @@ Then, in **Figma Desktop**:
 
 1. **Plugins → Development → Import plugin from manifest…** → pick `~/.mokido/mcp/figma-plugin/manifest.json` (the installer prints the full path; the repo's own `figma-plugin/` has no bridge token)
 2. Press **`Ctrl + Alt + P`** (macOS: `Cmd + Option + P`) to launch **Mokido**
-3. Status turns green — **`CONNECTED`**
+3. Status shows **`Ready`** (*Connected to your agent*)
 
 Restart your AI client so it picks up the new tools. Verify anytime with:
 
@@ -201,7 +203,15 @@ to the changed nodes, never the whole page, and *never* by hijacking the user's 
 The `warnings` array is a cheap auto-lint over the touched subtree — text overflow, low contrast,
 zero-size nodes. It catches the obvious mistakes **without spending a screenshot round trip**.
 
-### 2. Undo anything the agent did
+### 2. Turn an HTML page into editable Figma in one call
+
+`figma_html` takes an HTML document (inline or a local `.html` file) and builds editable Figma
+layers in one call: flex and CSS grids become Auto Layout instead of absolute coordinates, text
+keeps the browser's line breaks and mixed styles, `var(--token)` binds to local Figma variables,
+matching text gets your text styles, `data-component` instantiates design-system components, and
+`widths` builds one frame per breakpoint.
+
+### 3. Undo anything the agent did
 
 Every write opens a checkpoint automatically. One call reverses it — no `Ctrl+Z` rolling back over
 the human's own unrelated work.
@@ -224,7 +234,7 @@ the human's own unrelated work.
 Created nodes are tracked automatically via a `Proxy` around `figma.create*()`. Property edits are
 tracked when snapshotted. Deletions are honestly reported as unrecoverable rather than silently lost.
 
-### 3. Read the live canvas for ~700 tokens instead of ~5,000
+### 4. Read the live canvas for ~700 tokens instead of ~5,000
 
 The same pruning + Pseudo-JSX pipeline that powers the cloud tools, pointed at whatever is open
 right now. Measured on a realistic 6-card layout: **20 KB of raw API JSON → 2.7 KB (86% smaller)**.
@@ -242,7 +252,7 @@ right now. Measured on a realistic 6-card layout: **20 KB of raw API JSON → 2.
 already-fetched tree shallower — no second round trip — and appends a comment saying what it did
 and which id to fetch for more.
 
-### 4. Teach the sandbox new tricks that survive restarts
+### 5. Teach the sandbox new tricks that survive restarts
 
 Every `figma_execute_code` call is a fresh function scope, so helpers normally die instantly.
 `bridge.define` compiles and stores a module *inside the `.fig` document*:
@@ -258,7 +268,7 @@ bridge.define("kit", `
 const { label } = bridge.require("kit");
 ```
 
-### 5. Long jobs that don't die at the timeout
+### 6. Long jobs that don't die at the timeout
 
 A generation still running after 45s hands back a `job_id` instead of failing while the plugin
 keeps working. `figma_job_status` then **blocks** until the job finishes (up to `wait_ms`, 45s by
@@ -267,7 +277,7 @@ it runs; a job silent for 2 minutes is flagged `stalled`, and one whose plugin d
 at once with `PLUGIN_DISCONNECTED` instead of running out the clock. A call that times out behind a
 still-running job says so (`PLUGIN_BUSY`, naming the job) instead of inviting a blind retry.
 
-### 6. Built for the token bill
+### 7. Built for the token bill
 
 In an agent loop a tool call is paid for twice: once when it returns, and again on every later
 turn, because its output stays in the context that each turn re-reads. So the bridge optimizes
@@ -280,27 +290,23 @@ for *fewer turns* and *smaller residue*:
 | Text results | compact JSON; every response is kept under `max_output_bytes` (3500 UTF-8 bytes, whole envelope; 12000 for Claude clients) by structural shrinking, a long `figma_inspect` reply in clients that keep big outputs inline comes in pages with `next_offset`; a requested value above the 3900-byte ceiling is capped to it, `0` = no limit | some clients (Antigravity) spill output over ~4 KB into a file the model must open with an extra call; the full value stays in `bridge.state.lastResult` |
 | Cheap reads | `figma_inspect` (many ids per call), and `bridge.summarize` / `inspect` / `find` / `check` inside code | one-line-per-node outlines and pass/fail lists instead of one hand-written dump per call |
 | Plugin reloads | calls wait up to 8s for the plugin to reconnect | a failure costs a turn to read and another to retry |
-| Server instructions | ≈1.9k chars, economy rules first | some clients truncate instructions at ~2000 chars |
+| Server instructions | ≈2k chars, economy rules first | some clients truncate instructions at ~2000 chars |
 
 Every default is overridable per call, and per install through env: `FIGMA_MCP_SCALE`,
-`FIGMA_MCP_MAX_PX`, `FIGMA_MCP_MAX_IMAGES`, `FIGMA_MCP_MAX_OUTPUT_BYTES`, `FIGMA_MCP_MAX_OUTPUT_CEILING` (`0` = no ceiling), `FIGMA_MCP_JOB_WAIT_MS`,
-`FIGMA_MCP_ESCALATE_MS`, `FIGMA_MCP_RECONNECT_GRACE_MS`, `FIGMA_MCP_STALLED_MS` (silence before a job counts as stalled, default `120000`), `FIGMA_MCP_JOB_EXPIRE_MS` (a job nobody waits for expires after this, default 30 min, `0` = never), `FIGMA_MCP_LOG_FILE` (process journal `mokido-server.log` in the temp folder is on by default; a path moves it, `0` turns it off).
+`FIGMA_MCP_MAX_PX`, `FIGMA_MCP_MAX_IMAGES`, `FIGMA_MCP_MAX_OUTPUT_BYTES`, `FIGMA_MCP_CLAUDE_OUTPUT_BYTES`, `FIGMA_MCP_MAX_OUTPUT_CEILING` (`0` = no ceiling), `FIGMA_MCP_JOB_WAIT_MS`,
+`FIGMA_MCP_ESCALATE_MS`, `FIGMA_MCP_RECONNECT_GRACE_MS`, `FIGMA_MCP_STALLED_MS` (silence before a job counts as stalled, default `120000`), `FIGMA_MCP_JOB_EXPIRE_MS` (a job nobody waits for expires after this, default 30 min, `0` = never), `FIGMA_MCP_PARENT_CHECK_MS` (`0` disables parent-process exit check), `FIGMA_MCP_LOG_FILE` (process journal `mokido-server.log` in the temp folder is on by default; a path moves it, `0` turns it off).
 
 ---
 
 ## What's new
 
-4.4.0: a new plugin window with the Moki companion (12 states, compact square/bar view, settings with versions,
+**4.5.0:** `figma_html` turns an HTML page (inline or a local file) into editable Figma layers in one call — Auto Layout, CSS grids, browser line breaks, SVG & images, breakpoints (`widths`), `var(--token)` bound to Figma variables, matching text styles, and `data-component` instances; client configs now register the server as `mokido` instead of `figma` (no clash with Figma's own MCP); `figma_job_status` returns `status: "stalled"` on frozen jobs to stop polling loops; late results arrive as `late_result` instead of being lost; process journal `mokido-server.log` and git build labels between releases. History: [CHANGELOG.md](CHANGELOG.md).
+
+**4.4.0:** a new plugin window with the Moki companion (12 states, compact square/bar view, settings with versions,
 dark theme, English/Russian); every client now shares one install folder, `~/.mokido/mcp`, and a server exits with
 its session, so a stale one no longer holds port 8765; `figma_inspect` reads property definitions of component
 sets, lists all texts of a frame (`props: ["texts"]`) and names the page when `find` has no match.
 **Re-import the plugin once** from `~/.mokido/mcp/figma-plugin/manifest.json`. History: [CHANGELOG.md](CHANGELOG.md).
-
-4.2.7: `compare` / `like` diffs end with a `REF` line of exact reference values, so the agent fixes copies
-without an extra `props` read; `find` returns the subtree of what it found; `view: "flow"` works without
-`node_ids`; `bridge.setText` keeps mixed fonts. On the internal bench (Gemini Flash, seeded tasks) model turns
-per series went 112 -> 83 and verify turns after a write 11 -> 1. Reload the Figma plugin after updating.
-History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Tool reference
 
@@ -471,7 +477,7 @@ locked-down machines the previous note is about.
 
 ## Testing
 
-Dependency-free suites, all runnable with bare `node` (`for t in tests/*.test.js; do node "$t"; done` runs them all):
+28 dependency-free suites, all runnable with bare `node` (`for t in tests/*.test.js; do node "$t"; done` runs them all). Highlights:
 
 ```bash
 node tests/bridge-runtime.test.js   # sandbox runtime, module persistence, checkpoint/rollback
@@ -482,6 +488,9 @@ node tests/install.test.js          # config merge/reuse, token persistence, sta
 node tests/token-economy.test.js    # fake plugin over a real WebSocket: budgets, long-poll, proxy
 node tests/output-shrink.test.js    # line-wise shrinking, offset paging, output ceiling, syntax pre-check
 node tests/bridge-routing.test.js   # target selection and master/proxy failover on live processes
+node tests/job-lifecycle.test.js    # stalled jobs, late results, reconnect recovery
+node tests/read-paging.test.js      # full-depth offset paging, client output budgets
+node tests/html-build.test.js       # HTML→Figma pipeline (+ html-walk/map/layout/grid/ds/inst/img/text-style/bridge)
 node tests/structure.test.js        # code.js equals its build from figma-plugin-src/, no require cycles, file size cap
 ```
 
@@ -500,11 +509,11 @@ mokido/
 │   ├── optimizer/            # AST pruner, style collapser, JSX/tree serializers
 ├── figma-plugin/             # Figma Desktop plugin
 │   ├── code.js               # built file (do not edit): sandbox executor, bridge runtime, checkpoints, capture
-│   └── ui.html               # HUD — stream, settings, control (pause / undo)
+│   └── ui.html               # Moki companion window — 12 states, compact mode, settings, pause / undo
 ├── figma-plugin-src/         # sources of figma-plugin/code.js, concatenated by scripts/build-plugin.mjs
 ├── scripts/build-plugin.mjs  # builds figma-plugin/code.js (--check compares without writing)
 ├── docs/GUIDE.md             # long-form agent guide (server instructions are in figma/lib/instructions.js)
-├── tests/                    # 13 suites, 0 dependencies
+├── tests/                    # 28 suites, 0 dependencies
 ├── install.mjs               # cross-platform installer, updater, doctor (Node only)
 └── AGENTS.md                 # onboarding protocol for AI agents
 ```
