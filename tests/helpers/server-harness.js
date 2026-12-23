@@ -73,7 +73,7 @@ function startServer(opts) {
   function call(method, params, timeoutMs = 25000) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`timed out waiting for ${method}`)); }, timeoutMs);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`timed out waiting for ${method} (${timeoutMs} ms, exit ${child.exitCode}); server stderr: ${stderr.slice(-1500) || "empty"}`)); }, timeoutMs);
       pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
