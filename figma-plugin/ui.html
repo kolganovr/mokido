@@ -819,9 +819,15 @@
       }
 
       // What the last undoable checkpoint is and how many there are (figma_rollback "last" takes the same one).
-      function undoState(checkpoints) {
-        var open = (Array.isArray(checkpoints) ? checkpoints : []).filter(function (c) { return c.committed && !c.rolledBack; });
-        return { left: open.length, desc: open.length ? open[open.length - 1].label || '' : '' };
+      // A write the journal did not see (a direct property edit, a clone) is a gap: undoing past it would
+      // revert an older action instead of the last one, so only checkpoints after the gap count.
+      // lastWriteAt = when the last finished write started, gapAt = the previous gap.
+      function undoState(checkpoints, lastWriteAt, gapAt) {
+        var done = (Array.isArray(checkpoints) ? checkpoints : []).filter(function (c) { return c.committed; });
+        var journaled = done.some(function (c) { return c.createdAt >= (lastWriteAt || 0); });
+        var gap = lastWriteAt && !journaled ? lastWriteAt : gapAt || 0;
+        var open = done.filter(function (c) { return !c.rolledBack && !(c.createdAt < gap); });
+        return { gapAt: gap, left: open.length, desc: open.length ? open[open.length - 1].label || '' : '' };
       }
 
       // ADR-002 p.7: results that reached neither the socket nor POST /result wait here
@@ -1328,7 +1334,7 @@ function htmlWalk(doc, opts) {
     const ui = {
       view: 'full',                 // 'full' | 'compact'
       settingsOpen: false, pillOpen: false, versionDismissed: false,
-      undoLeft: 0, undoDesc: '', undoBusy: false, pingMs: null, pingFail: false,
+      undoLeft: 0, undoDesc: '', undoBusy: false, lastWriteAt: 0, gapAt: 0, pingMs: null, pingFail: false,
       prevState: null, expandedOnce: {}, collapsedIn: null,
       session: { on: false, quietAt: 0 }, autoCollapsed: false, dragging: false
     };
@@ -1997,7 +2003,7 @@ function htmlWalk(doc, opts) {
       const msgType = data.type || (data.code ? 'EXECUTE' : 'UNKNOWN');
       const isCapture = msgType === 'SCREENSHOT'; // EXECUTE with capture: true is a write first
       model.active.set(data.id, {
-        desc: data.description || msgType, kind: msgType, isCapture, blocked: model.paused && !!MK.PAUSABLE[msgType],
+        desc: data.description || msgType, kind: msgType, isCapture, writes: data.writes === true || msgType === 'SET_VARIABLES_MODE', blocked: model.paused && !!MK.PAUSABLE[msgType],
         startedAt: Date.now(), lastProgressAt: 0, step: 0, of: 0, note: ''
       });
       render();
@@ -2057,7 +2063,8 @@ function htmlWalk(doc, opts) {
     function handleLocalResult(msg) {
       const id = String(msg.id);
       if (id.startsWith('ui_list_')) {
-        const left = MK.undoState(msg.success ? msg.result : []);
+        const left = MK.undoState(msg.success ? msg.result : [], ui.lastWriteAt, ui.gapAt);
+        ui.gapAt = left.gapAt;
         ui.undoLeft = left.left;
         ui.undoDesc = left.desc;
       } else if (id.startsWith('ui_undo_')) {
@@ -2159,6 +2166,8 @@ function htmlWalk(doc, opts) {
 
       if (msg.type === 'RESULT') {
         if (String(msg.id || '').startsWith('ui_')) { handleLocalResult(msg); return; }
+        const command = model.active.get(msg.id);
+        if (command && command.writes && msg.code !== 'EXECUTION_PAUSED') ui.lastWriteAt = command.startedAt;
         model.active.delete(msg.id);
         const desc = msg.description || 'Command';
         if (msg.code === 'EXECUTION_PAUSED') {

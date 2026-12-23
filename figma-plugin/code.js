@@ -284,6 +284,26 @@ function snapshotNodeProps(node) {
   return snap;
 }
 
+// Node ids are "<session>:<counter>" and the counter only grows, so a node numbered below the
+// first one this checkpoint journaled (or from another session) existed before the checkpoint.
+function isForeignNode(cp, node) {
+  const parse = (id) => /^(\d+):(\d+)$/.exec(String(id));
+  const own = parse(node.id);
+  if (!own) return false;
+  const first = cp.created.map(parse).filter(m => m && m[1] === own[1]).map(m => Number(m[2]));
+  return first.length === 0 || Number(own[2]) < Math.min(...first);
+}
+
+// These turn existing nodes into the new one: removing the result would delete the originals.
+const CONVERTERS = new Set(["createComponentFromNode", "flatten"]);
+
+// True when removing a created node would take content with it that was there before.
+function holdsForeignContent(cp, node) {
+  if ((cp.keep || []).includes(node.id)) return true;
+  if (node.type === "INSTANCE" || !Array.isArray(node.children)) return false;
+  return node.children.some(ch => isForeignNode(cp, ch) || holdsForeignContent(cp, ch));
+}
+
 // For the plugin's OWN write handlers (insert_component_instance, insert_svg —
 // they build nodes directly rather than through the tracked sandbox Proxy) to
 // register what they made with whatever checkpoint the caller opened around them.
@@ -338,6 +358,7 @@ function rollbackCheckpoint(id) {
   const removed = [];
   const restored = [];
   const missing = [];
+  const kept = [];
 
   // Undo creations. Order doesn't matter for correctness — node.remove() takes
   // its whole subtree with it, so removing a still-present descendant after its
@@ -345,6 +366,7 @@ function rollbackCheckpoint(id) {
   for (let i = cp.created.length - 1; i >= 0; i--) {
     const node = figma.getNodeById(cp.created[i]);
     if (node && typeof node.remove === "function") {
+      if (holdsForeignContent(cp, node)) { kept.push(cp.created[i]); continue; }
       try { node.remove(); removed.push(cp.created[i]); } catch (e) { missing.push(cp.created[i]); }
     }
   }
@@ -355,8 +377,16 @@ function rollbackCheckpoint(id) {
     else missing.push(snap.id);
   }
 
+  if (kept.length > 0 && removed.length === 0 && restored.length === 0) {
+    throw new Error(
+      `"${cp.label}" was not rolled back: it grouped or converted layers that existed before, and removing the result ` +
+      "would delete them too. Undo it in Figma with Ctrl+Z / Cmd+Z."
+    );
+  }
   cp.rolledBack = true;
-  return { checkpoint_id: cp.id, label: cp.label, removed, restored, missing };
+  const report = { checkpoint_id: cp.id, label: cp.label, removed, restored, missing };
+  if (kept.length > 0) report.kept = kept; // new containers that hold older layers stay on the canvas
+  return report;
 }
 
 // Node-creating methods worth auto-tracking. Kept to an explicit allowlist
@@ -480,8 +510,11 @@ function createTrackingFigma() {
     for (const name of TRACKED_CREATORS) {
       if (typeof figma[name] === "function") {
         override(name, function (...args) {
+          const converts = activeCheckpoint && CONVERTERS.has(name) &&
+            [].concat(args[0]).some(n => n && n.id && (isForeignNode(activeCheckpoint, n) || holdsForeignContent(activeCheckpoint, n)));
           const result = figma[name].apply(figma, args);
           if (activeCheckpoint && result && typeof result === "object" && typeof result.id === "string") {
+            if (converts) (activeCheckpoint.keep = activeCheckpoint.keep || []).push(result.id);
             activeCheckpoint.created.push(result.id);
           }
           return result;

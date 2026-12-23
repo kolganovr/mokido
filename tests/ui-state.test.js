@@ -222,6 +222,18 @@ function uiHarness(settings) {
   check("undo works on pause and keeps the pause", rollbacks(h) === 2 && h.ui.undoLeft === 0 && h.state() === "paused");
   h.api.undo();
   h.result("ui_undo_3", { success: false, error: "nothing" });
+  const G = (list, last, gap) => { const s = MK.undoState(list, last, gap); return [s.left, s.desc, s.gapAt].join(); };
+  const at = (label, createdAt, over) => Object.assign({ label, createdAt, committed: true, rolledBack: false }, over);
+  check("a journaled write can be undone", G([at("A", 100), at("B", 200)], 200, 0) === "2,B,0");
+  check("after a write the journal did not see there is nothing to undo", G([at("A", 100)], 300, 0) === "0,,300");
+  check("a later journaled write can be undone, the ones before the gap cannot", G([at("A", 100), at("C", 400)], 400, 300) === "1,C,300");
+  check("undoing the last write does not open a gap", G([at("A", 100), at("B", 200, { rolledBack: true })], 200, 0) === "1,A,0");
+  const g = uiHarness();
+  g.command("w", { writes: true }); g.result("w");
+  list(g, [Object.assign(cp("Old"), { createdAt: 5 })]);
+  check("Undo goes away after a write that is not in the journal", g.ui.undoLeft === 0, g.ui);
+  g.command("r", { writes: false }); g.result("r");
+  check("a read does not count as a write", g.ui.lastWriteAt === g.ui.gapAt);
   check("failed undo on pause is still reported", h.toasts.pop() === "Couldn't undo" && h.ui.undoBusy === false);
 }
 {

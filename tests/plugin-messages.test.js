@@ -1428,6 +1428,21 @@ async function undoAndZoomChecks() {
   }
   is("and can be rolled back", await t.run({ type: "ROLLBACK", checkpoint_id: "last" }), { ok: true, undo: 1, zoom: [] });
 
+  // Rollback must never delete what was there before the call.
+  t = setup();
+  const alive = (id) => { const n = t.stub.get(id); return !!n && !n.removed; };
+  r = await t.exec("const f = figma.createFrame(); f.appendChild(figma.getNodeById('" + t.other.id + "')); return f.id;", { writes: true });
+  let back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("rollback keeps a new frame that holds an older layer", back.result.success === false && /Ctrl\+Z/.test(back.result.error) && back.undo === 0 && alive(t.other.id) && alive(r.result.result), JSON.stringify(back.result));
+  t = setup();
+  r = await t.exec("const f = figma.createFrame(); f.appendChild(figma.getNodeById('" + t.other.id + "')); const spare = figma.createFrame(); return [f.id, spare.id];", { writes: true });
+  back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("rollback removes the rest and names what it kept", back.result.success && back.result.result.kept.join() === r.result.result[0] && back.result.result.removed.join() === r.result.result[1] && alive(t.other.id), JSON.stringify(back.result));
+  t = setup();
+  r = await t.exec("const f = figma.createFrame(); f.appendChild(figma.createText()); return f.id;", { writes: true });
+  back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("rollback removes a new frame with new content", back.result.success && !back.result.result.kept && !alive(r.result.result), JSON.stringify(back.result));
+
   t = setup();
   t.stub.hooks.notifyThrows = (text) => / done!$/.test(text);
   is("a failure after the undo step does not add a second one", await t.exec("figma.createRectangle().x = 700; return 1;", { writes: true }), { ok: false, undo: 1, zoom: [["1:15"]] });
