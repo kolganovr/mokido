@@ -38,7 +38,13 @@ const table = [
   ["3 failures + /status silent = offline", model({ ws: "closed", attempts: 3, httpStatus: "fail" }), "offline"],
   ["3 failures, /status not probed yet = offline", model({ ws: "closed", attempts: 4, httpStatus: null }), "offline"],
   ["3 failures but /status answers = connecting", model({ ws: "closed", attempts: 3, httpStatus: "ok" }), "connecting"],
-  ["paused beats work", model({ paused: true, active: active(cmd(1000)) }), "paused"],
+  ["paused, nothing running = paused", model({ paused: true }), "paused"],
+  ["paused while a write is running = stopping", model({ paused: true, active: active(cmd(1000)) }), "stopping"],
+  ["paused with several running writes = stopping", model({ paused: true, active: active(cmd(3000), cmd(1000)) }), "stopping"],
+  ["paused, only a read is running = paused", model({ paused: true, active: active(cmd(1000, { kind: "READ_CANVAS" })) }), "paused"],
+  ["paused, a command refused by the pause = paused", model({ paused: true, active: active(cmd(10, { blocked: true })) }), "paused"],
+  ["paused, the running write hangs = stalled", model({ paused: true, active: active(cmd(130000)) }), "stalled"],
+  ["resumed before the write ended = working", model({ paused: false, active: active(cmd(1000)) }), "working"],
   ["no progress for > 120 s = stalled", model({ active: active(cmd(130000)) }), "stalled"],
   ["recent progress keeps a 130 s job out of stalled", model({ active: active(cmd(130000, { lastProgressAt: NOW - 5000 })) }), "long_job"],
   ["older than 45 s = long_job", model({ active: active(cmd(50000)) }), "long_job"],
@@ -80,6 +86,21 @@ check("working: no Undo when nothing to undo", vm(model({ active: active(cmd(100
 check("queued title counts the others", vm(model({ active: active(cmd(3000), cmd(2000), cmd(1000)) })).title === "Working · 2 more queued");
 check("long_job body carries seconds", vm(model({ active: active(cmd(65000)) })).body === "Create pricing card · 65 s. Your agent checks back on it - no need to wait here.");
 check("stalled badge carries seconds", vm(model({ active: active(cmd(125000)) })).badge === "Stuck · 125 s");
+const acts = v => v.buttons.map(b => b.action).join();
+const textButtons = v => v.buttons.filter(b => !b.iconOnly).length;
+const failed = { lastResult: { success: false, description: "Create pricing card", error: "boom", code: "EXECUTION_ERROR" }, failDismissed: false };
+check("ready: Pause, and Undo when there is something to undo", acts(vm(model())) === "pause" && acts(vm(model(), { undoLeft: 3 })) === "pause,undo");
+check("paused: Resume + Undo", acts(vm(model({ paused: true }), { undoLeft: 1 })) === "resume,undo" && acts(vm(model({ paused: true }))) === "resume");
+check("last_failed: Undo joins, Dismiss shrinks to an icon", acts(vm(model(failed), { undoLeft: 1 })) === "undo,copyError,dismiss" && vm(model(failed), { undoLeft: 1 }).buttons[2].iconOnly === true);
+check("undo tooltip names the action and does not promise a full revert", vm(model(), { undoLeft: 1, undoDesc: "Create card" }).buttons[1].tip === 'Undo "Create card". Edits Mokido did not track will stay.');
+const stopping = vm(model({ paused: true, active: active(cmd(1000)) }), { undoLeft: 2 });
+check("stopping: announces the stop, does not claim the file is safe, Resume only", stopping.body === "Your agent will stop after the current action." && !/can't change/.test(stopping.body) && acts(stopping) === "resume" && stopping.resume && !!stopping.progress, stopping);
+check("stopping: counts writes only", vm(model({ paused: true, active: active(cmd(3000), cmd(2000), cmd(1000, { kind: "SCREENSHOT" })) })).body === "Your agent will stop after 2 running actions.");
+check("stalled warns that reopening clears undo", ["en", "ru"].every(lang => /clears undo steps|сотрёт шаги отмены/.test(vm(model({ active: active(cmd(130000)) }), { lang }).body)));
+check("stalled while paused still offers Resume", acts(vm(model({ paused: true, active: active(cmd(130000)) }))) === "resume,copyDetails");
+check("never more than two text buttons", [model(), model({ paused: true }), model(failed), model({ active: active(cmd(1000)) }), model({ active: active(cmd(130000)) }), model({ paused: true, active: active(cmd(130000)) })]
+  .every(m => textButtons(vm(m, { undoLeft: 3 })) <= 2));
+check("trace after undo", vm(model({ lastDone: { desc: "Create card", ok: true, undone: true, at: NOW } })).footer === "Undone: Create card · just now");
 const fail = vm(model({ lastResult: { success: false, description: "Create pricing card", error: "Cannot read properties of null", code: "EXECUTION_ERROR" }, failDismissed: false }));
 check("last_failed: description: error + code", fail.body === "Create pricing card: Cannot read properties of null" && fail.code === "EXECUTION_ERROR");
 check("last_failed: Copy error + Dismiss, sad Moki with error dot", fail.buttons.map(b => b.action).join() === "copyError,dismiss" && fail.errorDot && fail.mood === "sad");
@@ -106,9 +127,12 @@ check("RU undo", ru(model({ active: active(cmd(1000)) }), { undoLeft: 3 }).butto
 check("RU ago", MK.ago(0, "ru") === "только что" && MK.ago(3 * 3600000, "ru") === "3 ч назад");
 for (const lang of ["en", "ru"]) {
   const t = MK.texts(lang);
-  const states = ["connecting", "ready", "working", "capturing", "queued", "long_job", "stalled", "paused", "last_failed", "offline", "token_mismatch", "other_target"];
+  const states = ["connecting", "ready", "working", "capturing", "queued", "long_job", "stalled", "stopping", "paused", "last_failed", "offline", "token_mismatch", "other_target"];
   check(`${lang}: every state has a title and a badge`, states.every(s => t.title[s] && t.badge[s]), states.filter(s => !t.title[s] || !t.badge[s]));
 }
+const textKeys = (o, p) => Object.keys(o).flatMap(k => o[k] && typeof o[k] === "object" ? textKeys(o[k], p + k + ".") : [p + k]);
+check("all texts: same keys in EN and RU", textKeys(MK.texts("en"), "").sort().join() === textKeys(MK.texts("ru"), "").sort().join(),
+  textKeys(MK.texts("en"), "").filter(k => !textKeys(MK.texts("ru"), "").includes(k)));
 const keysEn = Object.keys(MK.texts("en").settings), keysRu = Object.keys(MK.texts("ru").settings);
 check("settings texts: same keys in EN and RU", keysEn.join() === keysRu.join(), keysEn.filter(k => !keysRu.includes(k)));
 const used = Array.from(html.matchAll(/data-t="([\w.]+)"/g)).map(m => m[1]);
@@ -121,6 +145,138 @@ check("working never expands", MK.autoExpand("ready", "working") === null);
 check("staying in a state does not re-expand", MK.autoExpand("last_failed", "last_failed") === null);
 check("backoff 1.5 -> 3 -> 6 -> 10 s ceiling (U-17)", [1, 2, 3, 4, 9].map(MK.backoff).join() === "1500,3000,6000,10000,10000");
 check("server url validation", MK.validServerUrl("http://127.0.0.1:8765") && MK.validServerUrl("http://localhost:9000/") && !MK.validServerUrl("127.0.0.1:8765") && !MK.validServerUrl("http://a b:1"));
+
+console.log("\n== wiring: the real handlers with a stubbed window ==");
+// Pulls top-level functions of the main script out by name and runs them against stubs.
+function fnSource(name) {
+  const m = new RegExp("\\n    function " + name + "\\([\\s\\S]*?\\n    \\}\\n").exec(html);
+  if (!m) throw new Error("function " + name + " not found in ui.html");
+  return m[0];
+}
+function uiHarness(settings) {
+  const sent = [], toasts = [];
+  const clock = { now: NOW };
+  const onMessage = /window\.onmessage = (async \(event\) => \{[\s\S]*?\n    \});\n/.exec(html)[1];
+  const src = ["onStateChange", "followWork", "setView", "setPaused", "listCheckpoints", "undo", "onServerMessage", "handleLocalResult"].map(fnSource).join("");
+  const make = new Function("MK", "Date", "model", "ui", "settings", "toPlugin", "toast", "applyWindowSize", "setTimeout", "performance",
+    "let pingT0 = 0, ws = null; async function returnResult() {}\n" +
+    "function render() { const now = Date.now(), s = MK.deriveState(model, now); onStateChange(s); followWork(s, now); }\n" + src +
+    "return { render, setView, setPaused, undo, onServerMessage, onmessage: " + onMessage + " };");
+  const m = model();
+  const ui = {
+    view: "full", settingsOpen: false, undoLeft: 0, undoDesc: "", undoBusy: false, prevState: "ready", expandedOnce: {}, collapsedIn: null,
+    session: { on: false, quietAt: 0 }, autoCollapsed: false, dragging: false
+  };
+  const api = make(MK, { now: () => clock.now }, m, ui, Object.assign({ language: "en", autoZoom: true, autoCollapse: false }, settings),
+    x => sent.push(x), t => toasts.push(t), () => {}, () => {}, { now: () => 0 });
+  return {
+    m, ui, sent, toasts, api,
+    command: (id, over) => api.onServerMessage({ data: JSON.stringify(Object.assign({ id, type: "EXECUTE", description: id }, over)) }),
+    result: (id, over) => api.onmessage({ data: { pluginMessage: Object.assign({ type: "RESULT", id, success: true, description: id }, over) } }),
+    state: () => MK.deriveState(m, clock.now),
+    after: (ms) => { clock.now += ms; api.render(); }
+  };
+}
+{
+  const h = uiHarness();
+  h.command("a", { capture: true });
+  check("EXECUTE with capture: true = working", h.state() === "working");
+  h.result("a");
+  h.command("s", { type: "SCREENSHOT" });
+  check("SCREENSHOT = capturing", h.state() === "capturing");
+  h.result("s");
+
+  h.command("a"); h.command("b");
+  h.api.setPaused(true);
+  h.command("late");
+  check("pause with two running writes: stopping, a later command is not counted", h.state() === "stopping" && h.m.active.get("late").blocked === true);
+  h.result("late", { success: false, code: "EXECUTION_PAUSED" });
+  h.result("a");
+  check("one of two finished: still stopping", h.state() === "stopping");
+  h.result("b");
+  check("last one finished: paused, no failure card", h.state() === "paused" && h.m.failDismissed === true);
+  h.api.setPaused(false);
+  h.command("a"); h.api.setPaused(true); h.api.setPaused(false);
+  check("Resume before the end: working again", h.state() === "working" && h.sent.filter(x => x.type === "SET_PAUSED").pop().value === false);
+  h.result("a");
+}
+{
+  const list = (h, items) => h.result("ui_list_1", { result: items });
+  const cp = (label, over) => Object.assign({ label, committed: true, rolledBack: false }, over);
+  const rollbacks = h => h.sent.filter(x => x.type === "ROLLBACK").length;
+  const h = uiHarness();
+  h.command("a");
+  const before = h.sent.filter(x => x.type === "LIST_CHECKPOINTS").length;
+  h.result("a", { success: false, error: "boom", code: "EXECUTION_ERROR" });
+  check("a failed script refreshes the undo count", h.sent.filter(x => x.type === "LIST_CHECKPOINTS").length === before + 1);
+  list(h, [cp("One"), cp("Two"), cp("Gone", { rolledBack: true })]);
+  check("undo count and name come from the last open checkpoint", h.ui.undoLeft === 2 && h.ui.undoDesc === "Two", h.ui);
+  h.api.undo(); h.api.undo();
+  check("double click sends one rollback", rollbacks(h) === 1);
+  h.result("ui_undo_1", { result: { label: "Two" } });
+  check("undo after an error: count drops, card goes, result is shown", h.ui.undoLeft === 1 && h.state() === "ready" && h.m.lastDone.undone && h.toasts.length === 1, h.ui);
+  list(h, [cp("One"), cp("Two", { rolledBack: true })]);
+  h.api.setPaused(true);
+  h.api.undo();
+  h.result("ui_undo_2", { result: { label: "One" } });
+  check("undo works on pause and keeps the pause", rollbacks(h) === 2 && h.ui.undoLeft === 0 && h.state() === "paused");
+  h.api.undo();
+  h.result("ui_undo_3", { success: false, error: "nothing" });
+  check("failed undo on pause is still reported", h.toasts.pop() === "Couldn't undo" && h.ui.undoBusy === false);
+}
+{
+  const h = uiHarness({ autoCollapse: true });
+  h.command("a");
+  check("auto-collapse on the first command", h.ui.view === "compact" && h.ui.autoCollapsed);
+  h.result("a"); h.after(1000);
+  check("a short gap keeps it compact", h.ui.view === "compact");
+  h.command("b"); h.after(1000); h.result("b"); h.after(2400);
+  check("the quiet period restarts after each command", h.ui.view === "compact");
+  h.after(200);
+  check("2.5 s of quiet: full view is back", h.ui.view === "full" && !h.ui.session.on);
+
+  h.command("c"); h.api.setView("full"); h.result("c"); h.after(500); h.command("d");
+  check("expanded by hand: not collapsed again during the same work", h.ui.view === "full");
+  h.result("d"); h.after(2600);
+  h.command("e");
+  check("the next work collapses again", h.ui.view === "compact");
+  h.api.setView("full"); h.api.setView("compact", true); h.result("e"); h.after(5000);
+  check("minimized by hand: stays compact", h.ui.view === "compact");
+
+  const f = uiHarness({ autoCollapse: true });
+  f.command("a"); f.result("a", { success: false, error: "boom" }); f.command("b");
+  check("an error expands it once, a quick retry does not shrink it again", f.ui.view === "full");
+
+  const p = uiHarness({ autoCollapse: true });
+  p.api.setPaused(true); p.command("a");
+  check("a command refused by the pause does not collapse the window", p.ui.view === "full");
+
+  const off = uiHarness();
+  off.command("a");
+  check("setting off: the view never changes", off.ui.view === "full");
+
+  const d = uiHarness({ autoCollapse: true });
+  d.command("a"); d.result("a"); d.ui.dragging = true; d.after(4000);
+  check("no resize while the user drags the grip", d.ui.view === "compact");
+  d.ui.dragging = false; d.after(10);
+  check("restored after the drag", d.ui.view === "full");
+}
+{
+  const texts = {};
+  const el = key => texts[key] || (texts[key] = { title: "", aria: "", dataset: { setting: key }, setAttribute(k, v) { if (k === "aria-label") this.aria = v; } });
+  const toggles = ["autoZoom", "smartPlacement", "autoCollapse"];
+  const settings = { language: "en" };
+  const run = new Function("MK", "settings", "$", "document", fnSource("nameControls") + "return nameControls;")(
+    MK, settings, el, { querySelectorAll: () => toggles.map(el) });
+  const icons = { "btn-settings": "settings", "btn-minimize": "minimize", "square-expand": "expand", "bar-expand": "expand", "btn-back": "back" };
+  for (const lang of ["en", "ru"]) {
+    settings.language = lang;
+    run();
+    const t = MK.texts(lang);
+    check(lang + ": icon buttons have a tooltip and a name", Object.keys(icons).every(id => texts[id].title === t.tip[icons[id]] && texts[id].aria === t.tip[icons[id]]), texts);
+    check(lang + ": switches are named after their setting", toggles.every(k => texts[k].aria && texts[k].aria === t.settings["settings." + k]), texts);
+  }
+}
 
 console.log("\n== markup invariants ==");
 check("BRIDGE_TOKEN placeholder is empty", html.includes('const BRIDGE_TOKEN = "";'));
