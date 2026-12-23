@@ -199,9 +199,15 @@
       height: 28px; flex: none; display: flex; align-items: center; padding: 0 24px 0 16px;
       background: var(--mk-bg-subtle); border-top: 1px solid var(--mk-border);
     }
-    .Trace { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: var(--mk-text-body-11); color: var(--mk-text-muted); }
+    .Trace { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: var(--mk-text-body-11); color: var(--mk-text-muted); }
     .Trace.jump { cursor: pointer; }
     .Trace.jump:hover { color: var(--mk-text); }
+    .FooterAction {
+      flex: none; height: 20px; margin-left: 8px; padding: 0 6px; gap: 4px; border-radius: var(--mk-radius-sm);
+      display: inline-flex; align-items: center; white-space: nowrap; font: var(--mk-text-body-11); font-weight: 500; color: var(--mk-text);
+    }
+    .FooterAction:hover { background: var(--mk-surface-hover); }
+    .FooterAction svg.i { width: 12px; height: 12px; }
 
     .ResizeGrip { position: fixed; right: 4px; bottom: 4px; width: 12px; height: 12px; z-index: 10; color: var(--mk-text-muted); cursor: nwse-resize; touch-action: none; }
     .ResizeGrip svg { display: block; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; }
@@ -328,6 +334,7 @@
         <span class="ContextText" id="context"></span>
       </div>
       <div class="ChromeButtons">
+        <button class="IconButton" id="btn-pause" data-icon="pause" hidden></button>
         <button class="IconButton" id="btn-settings" data-icon="settings"></button>
         <button class="IconButton" id="btn-minimize" data-icon="minimize"></button>
       </div>
@@ -346,7 +353,7 @@
       </div>
       <div class="ButtonsRow" id="buttons"></div>
     </main>
-    <footer class="Footer" id="footer"><span class="Trace" id="trace"></span></footer>
+    <footer class="Footer" id="footer"><span class="Trace" id="trace"></span><button class="FooterAction" id="btn-undo" data-icon="undo" hidden><span class="Label"></span></button></footer>
   </section>
 
   <section class="Settings" id="view-settings" hidden>
@@ -560,9 +567,9 @@
           versionBody: 'Run npx mokido@latest --update, then reopen the plugin.',
           action: {
             retry: 'Retry now', copyCommand: 'Copy command', copyError: 'Copy error', copyDetails: 'Copy details',
-            dismiss: 'Dismiss', pause: 'Pause', resume: 'Resume', undo: 'Undo · {n} left'
+            dismiss: 'Dismiss', pause: 'Pause', resume: 'Resume', undo: 'Undo'
           },
-          tip: { settings: 'Settings', minimize: 'Minimize', back: 'Back', expand: 'Expand', undo: 'Undo "{desc}". Edits Mokido did not track will stay.' },
+          tip: { settings: 'Settings', minimize: 'Minimize', back: 'Back', expand: 'Expand', undo: 'Undo "{desc}" ({n} left). Edits Mokido did not track will stay.' },
           toastCopied: 'Copied', toastUndone: 'Undone. Some edits may stay', toastUndoFailed: "Couldn't undo",
           settings: {
             'settings.title': 'Settings', 'settings.connection': 'Connection', 'settings.advanced': 'Advanced', 'settings.server': 'Server address',
@@ -618,9 +625,9 @@
           versionBody: 'Выполните npx mokido@latest --update и откройте плагин заново.',
           action: {
             retry: 'Повторить', copyCommand: 'Копировать команду', copyError: 'Копировать ошибку', copyDetails: 'Копировать детали',
-            dismiss: 'Скрыть', pause: 'Пауза', resume: 'Продолжить', undo: 'Отменить · осталось {n}'
+            dismiss: 'Скрыть', pause: 'Пауза', resume: 'Продолжить', undo: 'Отменить'
           },
-          tip: { settings: 'Настройки', minimize: 'Свернуть', back: 'Назад', expand: 'Развернуть', undo: 'Отменить "{desc}". Правки, которые Mokido не записал, останутся.' },
+          tip: { settings: 'Настройки', minimize: 'Свернуть', back: 'Назад', expand: 'Развернуть', undo: 'Отменить "{desc}" (осталось {n}). Правки, которые Mokido не записал, останутся.' },
           toastCopied: 'Скопировано', toastUndone: 'Отменено. Часть правок могла остаться', toastUndoFailed: 'Не удалось отменить',
           settings: {
             'settings.title': 'Настройки', 'settings.connection': 'Подключение', 'settings.advanced': 'Дополнительно', 'settings.server': 'Адрес сервера',
@@ -677,16 +684,16 @@
           context: m.ws === 'open' && m.doc && m.doc.fileName
             ? (m.doc.pageName ? m.doc.pageName + ' · ' : '') + m.doc.fileName : (m.ws === 'open' ? '' : t.notConnected),
           title: t.title[state], body: '', bodyLines: 3, extra: '', code: '', progress: null,
-          buttons: [], footer: '', footerNodeId: null, badge: '', pill: null, resume: !!m.paused && m.ws === 'open'
+          buttons: [], canPause: false, undo: null, footer: '', footerNodeId: null, badge: '', pill: null, resume: !!m.paused && m.ws === 'open'
         };
-        var pauseButton = { action: 'pause', label: t.action.pause, icon: 'pause', variant: 'secondary' };
         var resumeButton = { action: 'resume', label: t.action.resume, icon: 'play', variant: 'primary' };
+        // Pause sits in the header and Undo next to the trace line, so calm states need no row of buttons.
+        vm.canPause = ['ready', 'working', 'queued', 'long_job'].indexOf(state) >= 0;
+        // Not while stopping: it would revert the previous action, not the one being stopped.
         // Rollback knows created layers and tracked edits only, so the tooltip never promises a full revert.
-        var undoButton = opts.undoLeft > 0 ? {
-          action: 'undo', label: fill(t.action.undo, { n: opts.undoLeft }), icon: 'undo', variant: 'ghost',
-          tip: opts.undoDesc ? fill(t.tip.undo, { desc: opts.undoDesc }) : ''
-        } : null;
-        function withUndo(buttons) { return undoButton ? buttons.concat([undoButton]) : buttons; }
+        if (opts.undoLeft > 0 && (vm.canPause || state === 'paused' || state === 'last_failed')) {
+          vm.undo = { label: t.action.undo, tip: fill(t.tip.undo, { desc: opts.undoDesc || '', n: opts.undoLeft }).replace(' ""', '') };
+        }
         var n;
         switch (state) {
           case 'token_mismatch':
@@ -706,10 +713,9 @@
             break;
           case 'paused':
             vm.body = t.body.paused;
-            vm.buttons = withUndo([resumeButton]);
+            vm.buttons = [resumeButton];
             break;
           case 'stopping':
-            // No Undo here: it would revert the previous action, not the one being stopped.
             var writing = stillWriting(m);
             vm.body = writing.length > 1 ? fill(t.body.stoppingMany, { k: writing.length }) : t.body.stopping;
             vm.bodyLines = 2;
@@ -751,20 +757,17 @@
             vm.code = r.code || '';
             vm.buttons = [
               { action: 'copyError', label: t.action.copyError, icon: 'copy', variant: 'secondary' },
-              { action: 'dismiss', label: t.action.dismiss, icon: 'x', variant: 'ghost', iconOnly: !!undoButton }
+              { action: 'dismiss', label: t.action.dismiss, icon: 'x', variant: 'ghost' }
             ];
-            if (undoButton) vm.buttons.unshift(undoButton);
             break;
           default:
             vm.body = t.body.ready;
-            vm.buttons = withUndo([pauseButton]);
         }
         if (state === 'working' || state === 'queued' || state === 'long_job' || state === 'capturing') {
           vm.bodyLines = 2;
           if (state !== 'capturing') {
             vm.extra = stepLine(oldest, lang);
             vm.progress = oldest.of ? { value: Math.min(1, oldest.step / oldest.of) } : { indeterminate: true };
-            vm.buttons = withUndo([pauseButton]);
           }
         }
         if (!vm.badge) vm.badge = t.badge[state];
@@ -1376,8 +1379,8 @@ function htmlWalk(doc, opts) {
       if (row.dataset.key !== key) {
         row.dataset.key = key;
         row.innerHTML = vm.buttons.map(b =>
-          `<button class="Button ${b.variant}${b.iconOnly ? ' icon-only' : ''}" data-action="${b.action}" title="${escapeHtml(b.tip || b.label)}" aria-label="${escapeHtml(b.label)}">` +
-          `${b.icon && (b.iconOnly || b.variant !== 'ghost' || b.action === 'undo' || b.action === 'copyDoctor') ? icon(b.icon) : ''}` +
+          `<button class="Button ${b.variant}" data-action="${b.action}" title="${escapeHtml(b.label)}" aria-label="${escapeHtml(b.label)}">` +
+          `${b.icon && (b.variant !== 'ghost' || b.action === 'copyDoctor') ? icon(b.icon) : ''}` +
           `<span class="Label">${escapeHtml(b.label)}</span></button>`).join('');
       }
       row.hidden = vm.buttons.length === 0;
@@ -1448,6 +1451,8 @@ function htmlWalk(doc, opts) {
         $(id).title = t.tip[chrome[id]];
         $(id).setAttribute('aria-label', t.tip[chrome[id]]);
       }
+      $('btn-pause').title = t.action.pause;
+      $('btn-pause').setAttribute('aria-label', t.action.pause);
       document.querySelectorAll('#view-settings .Toggle').forEach(tg =>
         tg.setAttribute('aria-label', t.settings['settings.' + tg.dataset.setting]));
     }
@@ -1491,6 +1496,7 @@ function htmlWalk(doc, opts) {
         $('pill-label').textContent = vm.pill.label;
         pill.classList.toggle('open', vm.pill.open);
       }
+      $('btn-pause').hidden = !vm.canPause; // before the context line is measured
       fitMiddle($('context'), vm.context);
       setMoki($('moki-full'), vm);
       setText($('b-title'), vm.title);
@@ -1504,7 +1510,13 @@ function htmlWalk(doc, opts) {
         bar.firstElementChild.style.width = vm.progress.indeterminate ? '' : `${Math.round(vm.progress.value * 100)}%`;
       }
       renderButtons(vm);
-      $('footer').hidden = !vm.footer;
+      const undoButton = $('btn-undo');
+      undoButton.hidden = !vm.undo;
+      if (vm.undo) {
+        undoButton.querySelector('.Label').textContent = vm.undo.label;
+        undoButton.title = vm.undo.tip;
+      }
+      $('footer').hidden = !vm.footer && !vm.undo;
       $('trace').textContent = vm.footer;
       $('trace').title = vm.footer;
       $('trace').classList.toggle('jump', !!vm.footerNodeId);
@@ -1675,10 +1687,7 @@ function htmlWalk(doc, opts) {
       copyDetails: () => copy(stalledDetails()),
       dismiss: () => { model.failDismissed = true; render(); },
       dismissVersion: () => { ui.versionDismissed = true; ui.pillOpen = false; render(); },
-      pause: () => setPaused(true),
-      resume: () => setPaused(false),
-      undo: () => undo()
-    };
+      resume: () => setPaused(false)    };
     $('buttons').addEventListener('click', (e) => {
       const b = e.target.closest('[data-action]');
       if (b && ACTIONS[b.dataset.action]) ACTIONS[b.dataset.action]();
@@ -1690,6 +1699,8 @@ function htmlWalk(doc, opts) {
       applyWindowSize(); render();
     };
     $('btn-back').onclick = () => { ui.settingsOpen = false; applyWindowSize(); render(); };
+    $('btn-pause').onclick = () => setPaused(true);
+    $('btn-undo').onclick = () => undo();
     $('btn-minimize').onclick = () => setView('compact', true);
     $('square-expand').onclick = () => setView('full');
     $('bar-expand').onclick = () => setView('full');

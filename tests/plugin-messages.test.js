@@ -1417,6 +1417,17 @@ async function undoAndZoomChecks() {
   r = await t.exec("const a = figma.createFrame(); figma.getNodeById('" + page2.id + "').appendChild(a); return figma.createFrame().id;", { writes: true });
   is("nodes on two pages: only the current page is zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
 
+  // In Figma the methods of the figma object are read-only.
+  t = setup();
+  for (const k of Object.keys(t.stub.figma)) {
+    if (typeof t.stub.figma[k] === "function") Object.defineProperty(t.stub.figma, k, { writable: false, configurable: false });
+  }
+  for (const make of ["createFrame", "createText", "createSection"]) {
+    r = await t.exec("return figma." + make + "().id;", { writes: true });
+    is(make + " on a read-only figma object is journaled and zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
+  }
+  is("and can be rolled back", await t.run({ type: "ROLLBACK", checkpoint_id: "last" }), { ok: true, undo: 1, zoom: [] });
+
   t = setup();
   t.stub.hooks.notifyThrows = (text) => / done!$/.test(text);
   is("a failure after the undo step does not add a second one", await t.exec("figma.createRectangle().x = 700; return 1;", { writes: true }), { ok: false, undo: 1, zoom: [["1:15"]] });

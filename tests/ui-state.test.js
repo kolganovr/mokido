@@ -79,27 +79,27 @@ check("token_mismatch without a token says it is the source copy", vm(model({ ws
 check("token_mismatch with a token says reopen", vm(model({ ws: "closed", attempts: 3, httpStatus: "403" }), { hasToken: true }).body.startsWith("Close and reopen"));
 const work = vm(model({ active: active(cmd(2000, { step: 2, of: 4, note: "building variants" })) }), { undoLeft: 2 });
 check("working: step line, determinate progress", work.extra === "Step 2 of 4 · building variants" && Math.abs(work.progress.value - 0.5) < 1e-9, work);
-check("working: Pause + Undo · 2 left", work.buttons.map(b => b.label).join() === "Pause,Undo · 2 left", work.buttons);
+check("working: Pause and Undo outside the row, the row is empty", work.canPause && work.undo.label === "Undo" && work.buttons.length === 0, work);
 check("working without PROGRESS: indeterminate bar (U-07)", vm(model({ active: active(cmd(1000)) })).progress.indeterminate === true);
 check("working: task description max 2 lines", work.bodyLines === 2);
-check("working: no Undo when nothing to undo", vm(model({ active: active(cmd(1000)) })).buttons.length === 1);
+check("working: no Undo when nothing to undo", vm(model({ active: active(cmd(1000)) })).undo === null);
 check("queued title counts the others", vm(model({ active: active(cmd(3000), cmd(2000), cmd(1000)) })).title === "Working · 2 more queued");
 check("long_job body carries seconds", vm(model({ active: active(cmd(65000)) })).body === "Create pricing card · 65 s. Your agent checks back on it - no need to wait here.");
 check("stalled badge carries seconds", vm(model({ active: active(cmd(125000)) })).badge === "Stuck · 125 s");
 const acts = v => v.buttons.map(b => b.action).join();
-const textButtons = v => v.buttons.filter(b => !b.iconOnly).length;
 const failed = { lastResult: { success: false, description: "Create pricing card", error: "boom", code: "EXECUTION_ERROR" }, failDismissed: false };
-check("ready: Pause, and Undo when there is something to undo", acts(vm(model())) === "pause" && acts(vm(model(), { undoLeft: 3 })) === "pause,undo");
-check("paused: Resume + Undo", acts(vm(model({ paused: true }), { undoLeft: 1 })) === "resume,undo" && acts(vm(model({ paused: true }))) === "resume");
-check("last_failed: Undo joins, Dismiss shrinks to an icon", acts(vm(model(failed), { undoLeft: 1 })) === "undo,copyError,dismiss" && vm(model(failed), { undoLeft: 1 }).buttons[2].iconOnly === true);
-check("undo tooltip names the action and does not promise a full revert", vm(model(), { undoLeft: 1, undoDesc: "Create card" }).buttons[1].tip === 'Undo "Create card". Edits Mokido did not track will stay.');
+check("ready: Pause, Undo when there is something to undo, no row of buttons", vm(model()).canPause && !vm(model()).undo && !!vm(model(), { undoLeft: 3 }).undo && acts(vm(model(), { undoLeft: 3 })) === "");
+check("paused: Resume + Undo, no Pause", acts(vm(model({ paused: true }), { undoLeft: 1 })) === "resume" && !!vm(model({ paused: true }), { undoLeft: 1 }).undo && !vm(model({ paused: true })).undo && !vm(model({ paused: true })).canPause);
+check("last_failed: Undo does not take the place of Copy error and Dismiss", acts(vm(model(failed), { undoLeft: 1 })) === "copyError,dismiss" && !!vm(model(failed), { undoLeft: 1 }).undo);
+check("no Pause or Undo while stopping, stalled, capturing or offline", [model({ paused: true, active: active(cmd(1000)) }), model({ active: active(cmd(130000)) }), model({ active: active(cmd(10, { kind: "SCREENSHOT", isCapture: true })) }), model({ ws: "closed", attempts: 3 })].every(m => { const v = vm(m, { undoLeft: 2 }); return !v.undo && !v.canPause; }));
+check("undo tooltip names the action and does not promise a full revert", vm(model(), { undoLeft: 1, undoDesc: "Create card" }).undo.tip === 'Undo "Create card" (1 left). Edits Mokido did not track will stay.');
 const stopping = vm(model({ paused: true, active: active(cmd(1000)) }), { undoLeft: 2 });
 check("stopping: announces the stop, does not claim the file is safe, Resume only", stopping.body === "Your agent will stop after the current action." && !/can't change/.test(stopping.body) && acts(stopping) === "resume" && stopping.resume && !!stopping.progress, stopping);
 check("stopping: counts writes only", vm(model({ paused: true, active: active(cmd(3000), cmd(2000), cmd(1000, { kind: "SCREENSHOT" })) })).body === "Your agent will stop after 2 running actions.");
 check("stalled warns that reopening clears undo", ["en", "ru"].every(lang => /clears undo steps|сотрёт шаги отмены/.test(vm(model({ active: active(cmd(130000)) }), { lang }).body)));
 check("stalled while paused still offers Resume", acts(vm(model({ paused: true, active: active(cmd(130000)) }))) === "resume,copyDetails");
 check("never more than two text buttons", [model(), model({ paused: true }), model(failed), model({ active: active(cmd(1000)) }), model({ active: active(cmd(130000)) }), model({ paused: true, active: active(cmd(130000)) })]
-  .every(m => textButtons(vm(m, { undoLeft: 3 })) <= 2));
+  .every(m => vm(m, { undoLeft: 3 }).buttons.length <= 2));
 check("trace after undo", vm(model({ lastDone: { desc: "Create card", ok: true, undone: true, at: NOW } })).footer === "Undone: Create card · just now");
 const fail = vm(model({ lastResult: { success: false, description: "Create pricing card", error: "Cannot read properties of null", code: "EXECUTION_ERROR" }, failDismissed: false }));
 check("last_failed: description: error + code", fail.body === "Create pricing card: Cannot read properties of null" && fail.code === "EXECUTION_ERROR");
@@ -123,7 +123,7 @@ check("RU ready", ru(model()).title === "Агент подключён" && ru(mo
 check("RU offline buttons and retry", ru(off.state ? model({ ws: "closed", attempts: 3, retryAt: NOW + 6000 }) : null).buttons.map(b => b.label).join() === "Повторить,Копировать команду");
 check("RU retry line", ru(model({ ws: "closed", attempts: 3, retryAt: NOW + 6000 })).footer === "Повтор через 6 с · попытка 4");
 check("RU context offline", ru(model({ ws: "closed" })).context === "Нет подключения");
-check("RU undo", ru(model({ active: active(cmd(1000)) }), { undoLeft: 3 }).buttons[1].label === "Отменить · осталось 3");
+check("RU undo", ru(model({ active: active(cmd(1000)) }), { undoLeft: 3 }).undo.label === "Отменить");
 check("RU ago", MK.ago(0, "ru") === "только что" && MK.ago(3 * 3600000, "ru") === "3 ч назад");
 for (const lang of ["en", "ru"]) {
   const t = MK.texts(lang);
@@ -273,7 +273,7 @@ function uiHarness(settings) {
     settings.language = lang;
     run();
     const t = MK.texts(lang);
-    check(lang + ": icon buttons have a tooltip and a name", Object.keys(icons).every(id => texts[id].title === t.tip[icons[id]] && texts[id].aria === t.tip[icons[id]]), texts);
+    check(lang + ": icon buttons have a tooltip and a name", Object.keys(icons).every(id => texts[id].title === t.tip[icons[id]] && texts[id].aria === t.tip[icons[id]]) && texts["btn-pause"].aria === t.action.pause, texts);
     check(lang + ": switches are named after their setting", toggles.every(k => texts[k].aria && texts[k].aria === t.settings["settings." + k]), texts);
   }
 }

@@ -366,7 +366,7 @@ const TRACKED_CREATORS = new Set([
   "createFrame", "createRectangle", "createEllipse", "createPolygon", "createStar",
   "createVector", "createText", "createLine", "createComponent", "createComponentFromNode",
   "createNodeFromSvg", "createBooleanOperation", "createSlice", "createConnector",
-  "createSticky", "createShapeWithText", "createPage",
+  "createSticky", "createShapeWithText", "createPage", "createSection", "createTable",
   // Combinators — each takes existing nodes and returns ONE new node (GROUP,
   // BOOLEAN_OPERATION, or COMPONENT_SET) that owns them from then on. Missing
   // these meant grouping/flattening/boolean-op'ing during a checkpoint looked
@@ -474,25 +474,28 @@ function ensureCloneTrackingInstalled() {
 function createTrackingFigma() {
   try {
     const tracking = Object.create(figma);
+    // The real figma object is read-only: assigning over an inherited read-only method is
+    // silently ignored, so the wrappers have to be defined as own properties.
+    const override = (name, value) => Object.defineProperty(tracking, name, { value, writable: true, enumerable: true, configurable: true });
     for (const name of TRACKED_CREATORS) {
       if (typeof figma[name] === "function") {
-        tracking[name] = function (...args) {
+        override(name, function (...args) {
           const result = figma[name].apply(figma, args);
           if (activeCheckpoint && result && typeof result === "object" && typeof result.id === "string") {
             activeCheckpoint.created.push(result.id);
           }
           return result;
-        };
+        });
       }
     }
     // Direct loadFontAsync calls from the script share loadFontOnce: same
     // timeout, same bookkeeping. A wrong argument fails at once.
-    if (typeof loadFontOnce === "function") tracking.loadFontAsync = async function (font) {
+    if (typeof loadFontOnce === "function") override("loadFontAsync", async function (font) {
       if (!font || typeof font.family !== "string" || typeof font.style !== "string") {
         throw new Error("FONT_BAD_ARGS: loadFontAsync expects { family: string, style: string }");
       }
       await loadFontOnce(font);
-    };
+    });
     return tracking;
   } catch (e) {
     return figma;
