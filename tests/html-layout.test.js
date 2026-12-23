@@ -4,6 +4,7 @@
 //      instead of the plan's own: absolute_fallback must be 0 and no absolute_fallback warning (04 and 06 were 2 and 1 in the live F8 re-run)
 //  (b) the model is checked on a known answer: take the fix away from the plan and the fallback must come back
 //  (c) hand-made trees: margins, centering, GRID rows and the cases that must stay plain rows
+//  (d) one-line texts 10 px wider / narrower than in the browser: pills, badges, rows of them, centered lines
 // Honest limits: al-sim.js is my model of Figma, not Figma (text keeps the plan size, no font metrics, FLEX tracks share the whole width by value).
 // The fixtures are the Python renderer's dom.json: its flex-start / flex-end are written flow-start / flow-end, restored below (the live walker gives flex-*).
 const fs = require("fs");
@@ -37,7 +38,7 @@ async function buildWithSim(plan, o) {
     stub.figma.createFrame = function () { return new Proxy(cf.apply(this, arguments), { set(t, k, v) { if (k === "layoutMode" && v === "GRID") throw new Error("layoutMode GRID is not supported"); return Reflect.set(t, k, v); } }); };
   }
   const ctx = vm.createContext({ figma: stub.figma, console });
-  ["html-img.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
+  ["html-img.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
   stub.hooks.box = createAlSim().hook(stub, {});
   const report = j(await ctx.htmlBuild(plan, { x: 0, y: 0 }));
   return { stub, report };
@@ -186,6 +187,98 @@ const names = ["01_login_form@1440", "02_cards_row@1440", "03_table@1440", "04_l
     check("block: children with margin auto (all centered) -> counterAxisAlignItems CENTER", plan.root.counterAxisAlignItems === "CENTER", plan.root.counterAxisAlignItems);
     const bb = await buildWithSim(plan);
     check("block: the model agrees (no fallback)", bb.report.absolute_fallback === 0, bb.report);
+  }
+
+  // ---------- (d) T-176: Figma's font is wider or narrower than the browser's. What hugs one-line texts follows them and stays in the flow.
+  {
+    const COL = { display: "flex", flex: { dir: "column", wrap: false, gap: 8, justify: "normal", align: "normal" } };
+    const at = (k, s) => { k.style = Object.assign({}, k.style, s); return k; };
+    const txt = (parent, s, x, y, w) => el(parent, "#text", [x, y, w, 20], { display: "text", text: s });
+    const pill = (parent, x, y, w, h, extra) => paint(el(parent, "div", [x, y, w, h], Object.assign({ padding: [6, 14, 6, 14] }, extra, { declared: Object.assign({ "align-self": "flex-start" }, extra && extra.declared) })));
+    // dw: how much wider every one-line text is in Figma
+    const build = async (list, dw, tweak) => {
+      const plan = run(list), nat = {};
+      if (tweak) tweak(plan);
+      list.forEach((n) => { if (n.tag === "#text") nat[n.text] = n.rect.w + dw; });
+      const stub = createHtmlStub();
+      stub.hooks.textWidth = (d) => nat[d.characters] || d.width;
+      stub.hooks.box = createAlSim().hook(stub, {});
+      const ctx = vm.createContext({ figma: stub.figma, console });
+      ["html-img.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
+      const report = j(await ctx.htmlBuild(plan, { x: 0, y: 0 }));
+      const nodes = {}; // by plan name (texts by their characters)
+      (function walk(n) { nodes[n.name] = { d: n.__d, b: n.absoluteBoundingBox }; (n.children || []).forEach(walk); })(stub.registry.get(report.root_id));
+      return { plan, report, nodes };
+    };
+    const near = (a, b) => Math.abs(a - b) <= 0.6;
+    for (const dw of [10, -10]) {
+      const t = "(" + (dw > 0 ? "+" : "") + dw + " px) ";
+      nid = 0;
+      let list = [el(null, "body", [0, 0, 400, 300], COL), pill(0, 0, 0, 150, 32, Object.assign(row(6, "normal", "center"), { name: "icon pill" })), el(1, "svg", [14, 8, 16, 16], { svg: "<svg/>", declared: { width: "16px", height: "16px" } }), txt(1, "Fresh label", 36, 6, 100)];
+      let r = await build(list, dw);
+      check("pill " + t + "icon and text: the frame follows the text", near(r.nodes["icon pill"].b.width, 150 + dw) && r.nodes["icon pill"].d.layoutSizingHorizontal === "HUG" && r.report.absolute_fallback === 0, [r.nodes["icon pill"].b, r.report.absolute_fallback]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300], COL), pill(0, 0, 0, 174, 32, Object.assign(row(6), { name: "two" })), el(1, "span", [14, 6, 80, 20]), txt(2, "First part", 14, 6, 80), el(1, "span", [100, 6, 60, 20]), txt(4, "Second part", 100, 6, 60)];
+      r = await build(list, dw);
+      check("pill " + t + "two texts: both in the flow, the frame follows both", near(r.nodes.two.b.width, 174 + 2 * dw) && r.nodes["Second part"].d.layoutPositioning === "AUTO" && near(r.nodes["Second part"].b.x, 100 + dw) && r.report.absolute_fallback === 0, [r.nodes.two.b, r.nodes["Second part"].b]);
+      r = await build(list, dw, (p) => { flat(p.root).find((k) => k.name === "two").itemSpacing += 30; flat(p.root).find((k) => k.name === "two").padding[1] -= 30; });
+      check("pill " + t + "a real miss still falls back, and the frame keeps its size (a hugging frame without a flow would collapse)", r.report.absolute_fallback === 1 && near(r.nodes.two.b.width, 174) && near(r.nodes.two.b.height, 32), [r.report.absolute_fallback, r.nodes.two.b]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300], COL), pill(0, 0, 0, 220, 32, Object.assign(row(0, "center"), { name: "min", declared: { "min-width": "220px" } })), txt(1, "Ok", 100, 6, 20)];
+      r = await build(list, dw);
+      check("pill " + t + "min-width: the frame keeps the browser width, the text stays centered", near(r.nodes.min.b.width, 220) && near(r.nodes.Ok.b.x + r.nodes.Ok.b.width / 2, 110) && r.report.absolute_fallback === 0, [r.nodes.min.b, r.nodes.Ok.b]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300], COL), at(pill(0, 0, 0, 132, 36, { name: "outline" }), { borderColor: "#112233ff", borderWidth: [2, 2, 2, 2] }), txt(1, "Outline", 16, 8, 100)];
+      r = await build(list, dw);
+      check("pill " + t + "with a 2 px border: padding and border kept", near(r.nodes.outline.b.width, 132 + dw) && near(r.nodes.Outline.b.x, 16), [r.nodes.outline.b, r.nodes.Outline.b]);
+
+      for (const [just, x0, start] of [["normal", 0, 0], ["center", 96, 96 - dw], ["space-between", 0, 0]]) {
+        nid = 0;
+        const x1 = just === "space-between" ? 300 : x0 + 108;
+        list = [el(null, "body", [0, 0, 400, 300], row(8, just)), pill(0, x0, 0, 100, 32, { name: "a" }), txt(1, "Tag one", x0 + 14, 6, 72), pill(0, x1, 0, 100, 32, { name: "b" }), txt(3, "Tag two", x1 + 14, 6, 72)];
+        r = await build(list, dw);
+        const a = r.nodes.a.b, b = r.nodes.b.b, right = just === "space-between" ? near(b.x + b.width, 400) : near(b.x - a.x - a.width, 8);
+        check("pill row " + t + just + ": pushed along, not frozen in ABSOLUTE", r.report.absolute_fallback === 0 && near(a.x, start) && near(a.width, 100 + dw) && right && r.nodes.b.d.layoutPositioning === "AUTO", [r.report.absolute_fallback, a, b]);
+      }
+      r = await build(list, dw, (p) => { p.root.primaryAxisAlignItems = "MIN"; });
+      check("pill row " + t + "a real miss (wrong justify) falls back, the pills still hug", r.report.absolute_fallback === 1 && near(r.nodes.b.b.x, 300) && near(r.nodes.b.b.width, 100 + dw), [r.report.absolute_fallback, r.nodes.b.b]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300], row(8)), pill(0, 0, 0, 100, 32, { name: "a" }), txt(1, "Tag one", 14, 6, 72), paint(el(0, "div", [108, 0, 184, 32], Object.assign(grow(1), { name: "bar" }))), pill(0, 300, 0, 100, 32, { name: "b" }), txt(4, "Tag two", 314, 6, 72)];
+      r = await build(list, dw);
+      check("pill row " + t + "with a flex: 1 child: it takes the difference, the row stays in the flow", r.report.absolute_fallback === 0 && near(r.nodes.bar.b.width, 184 - 2 * dw) && near(r.nodes.b.b.x + r.nodes.b.b.width, 400), [r.report.absolute_fallback, r.nodes.bar.b, r.nodes.b.b]);
+
+      nid = 0;
+      const inner = Object.assign(row(8), { name: "tags", declared: { "align-self": "flex-start" } });
+      list = [el(null, "body", [0, 0, 400, 300], COL), el(0, "div", [0, 0, 208, 32], inner), pill(1, 0, 0, 100, 32, { name: "a" }), txt(2, "Tag one", 14, 6, 72), pill(1, 108, 0, 100, 32, { name: "b" }), txt(4, "Tag two", 122, 6, 72)];
+      r = await build(list, dw);
+      check("pill row " + t + "that hugs its pills follows them too", near(r.nodes.tags.b.width, 208 + 2 * dw) && r.report.absolute_fallback === 0, r.nodes.tags.b);
+
+      nid = 0;
+      const mid = { display: "flex", flex: { dir: "column", wrap: false, gap: 8, justify: "normal", align: "center" } };
+      list = [el(null, "body", [0, 0, 400, 300], mid), pill(0, 150, 0, 100, 32, { name: "a", declared: { "align-self": "auto" } }), txt(1, "Tag one", 164, 6, 72), paint(el(0, "div", [100, 40, 200, 20], { name: "bar", declared: { width: "200px", height: "20px" } }))];
+      r = await build(list, dw);
+      check("pill " + t + "in a centered column grows to both sides", near(r.nodes.a.b.x, 150 - dw / 2) && r.report.absolute_fallback === 0, [r.nodes.a.b, r.report.absolute_fallback]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300]), el(0, "p", [0, 0, 400, 20]), txt(1, "Card text", 0, 0, 70), pill(0, 292, 8, 100, 32, { name: "corner", position: "absolute", declared: { right: "8px", top: "8px" } }), txt(3, "Hot", 306, 14, 72)];
+      r = await build(list, dw);
+      check("pill " + t + "absolute badge with right: 8px follows its text and keeps the right edge", near(r.nodes.corner.b.width, 100 + dw) && near(r.nodes.corner.b.x + r.nodes.corner.b.width, 392), r.nodes.corner.b);
+
+      nid = 0;
+      const c = (k) => at(k, { textAlign: "center" });
+      list = [el(null, "body", [0, 0, 400, 300], COL), c(paint(el(0, "div", [0, 0, 400, 32], { name: "wide", padding: [6, 14, 6, 14] }))), c(txt(1, "Continue", 160, 6, 80))];
+      r = await build(list, dw);
+      check("pill " + t + "stretched by its parent, text-align center: full width, one line, centered", near(r.nodes.wide.b.width, 400) && near(r.nodes.Continue.b.height, 20) && near(r.nodes.Continue.b.x + r.nodes.Continue.b.width / 2, 200) && r.report.text_wrapped === 0, [r.nodes.wide.b, r.nodes.Continue.b]);
+
+      nid = 0;
+      list = [el(null, "body", [0, 0, 400, 300]), c(el(0, "h1", [0, 0, 400, 40])), c(txt(1, "Upper line", 100, 0, 200)), el(1, "br", [300, 0, 0, 20], { display: "inline" }), c(txt(1, "Lower", 150, 20, 100))];
+      r = await build(list, dw);
+      check("text-align center, lines split by <br> " + t + ": every line centered, no fallback", ["Upper line", "Lower"].every((k) => near(r.nodes[k].b.x + r.nodes[k].b.width / 2, 200)) && r.report.absolute_fallback === 0, [r.nodes["Upper line"].b, r.nodes.Lower.b, r.report.absolute_fallback]);
+    }
   }
   console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
   process.exit(failures ? 1 : 0);

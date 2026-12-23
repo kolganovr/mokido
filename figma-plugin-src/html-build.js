@@ -5,9 +5,6 @@
 // auto layout parent, fonts loaded in one batch before any text write, text: characters -> setRange* -> textAutoResize last.
 // One node failing never stops the build: it becomes a warning and the build goes on.
 
-const HTML_BUILD_FALLBACK_FONT = { family: "Inter", style: "Regular" };
-const HTML_BUILD_WEIGHTS = { 100: "Thin", 200: "Extra Light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold", 800: "Extra Bold", 900: "Black" };
-
 function htmlBuildWarn(ctx, p, code, msg) {
   ctx.warnings.push({ id: p && p.id !== undefined ? p.id : null, dom: p && p.dom !== undefined ? p.dom : null, code, msg: String(msg).slice(0, 300) });
 }
@@ -107,38 +104,6 @@ function htmlBuildPaints(list, p, ctx) {
     }
   }
   return typeof htmlDsPaints === "function" ? htmlDsPaints(list || [], out, p, ctx) : out;
-}
-
-// ---------- fonts ----------
-function htmlBuildStyleName(s) { return typeof s === "number" || /^\d+$/.test(String(s)) ? HTML_BUILD_WEIGHTS[s] || "Regular" : s || "Regular"; }
-function htmlBuildCollectFonts(p, keys) {
-  if (p.type === "TEXT" && p.text) {
-    const fam = p.text.fontFamily || "Inter";
-    keys.set(fam + "|" + htmlBuildStyleName(p.text.fontStyle), { family: fam, style: htmlBuildStyleName(p.text.fontStyle), dom: p });
-    for (const r of p.text.ranges || []) if (r.fontStyle) keys.set(fam + "|" + htmlBuildStyleName(r.fontStyle), { family: fam, style: htmlBuildStyleName(r.fontStyle), dom: p });
-  }
-  for (const c of p.children || []) htmlBuildCollectFonts(c, keys);
-}
-function htmlBuildLoadOne(font) {
-  return typeof loadFontOnce === "function" ? loadFontOnce(font) : figma.loadFontAsync(font);
-}
-// One batch; a font that fails to load maps to Inter Regular (warning font_fallback).
-async function htmlBuildLoadFonts(root, ctx) {
-  const keys = new Map();
-  htmlBuildCollectFonts(root, keys);
-  ctx.fonts = new Map();
-  const fb = HTML_BUILD_FALLBACK_FONT;
-  if (!keys.has(fb.family + "|" + fb.style)) keys.set(fb.family + "|" + fb.style, { family: fb.family, style: fb.style, dom: null });
-  await Promise.all([...keys.entries()].map(async ([key, f]) => {
-    try { await htmlBuildLoadOne({ family: f.family, style: f.style }); ctx.fonts.set(key, { family: f.family, style: f.style }); }
-    catch (e) {
-      ctx.fonts.set(key, HTML_BUILD_FALLBACK_FONT);
-      htmlBuildWarn(ctx, f.dom, "font_fallback", f.family + " " + f.style + " not available, Inter Regular used");
-    }
-  }));
-}
-function htmlBuildFont(ctx, family, style) {
-  return ctx.fonts.get((family || "Inter") + "|" + htmlBuildStyleName(style)) || HTML_BUILD_FALLBACK_FONT;
 }
 
 // ---------- node properties ----------
@@ -375,10 +340,22 @@ function htmlBuildMeasure(ctx, org) {
   }
 }
 // A container's own size is wrong: HUG becomes FIXED at the plan size (the root is always fixed).
-function htmlBuildFixSelf(e, ctx) {
+// all: also when the width only follows the texts (the children are about to leave the flow, a hugging frame would collapse).
+function htmlBuildFixSelf(e, ctx, all) {
   const p = e.p;
   e.fixed = true;
   if (e.par && p.sizingH !== "HUG" && p.sizingV !== "HUG") return false;
+  if (!all && htmlBuildHugsLine(e)) {
+    const b = htmlBuildBox(e);
+    if (p.positioning === "ABSOLUTE" && p.constraints && p.constraints.h === "MAX" && b) e.n.x = p.x - e.par.p.x + p.w - b.width; // keeps its right edge
+    if (p.sizingV !== "HUG" || !b || Math.abs(b.height - p.h) <= HTML_BUILD_TOL) return false;
+    htmlBuildTry(ctx, p, "fallback_error", () => {
+      e.n.layoutSizingVertical = "FIXED";
+      e.n.resize(Math.max(e.n.width, 0.01), Math.max(p.h, 0.01));
+      e.n.layoutSizingHorizontal = "HUG"; // resize() turns a hugging axis into FIXED
+    });
+    return true;
+  }
   htmlBuildTry(ctx, p, "fallback_error", () => {
     if (e.par) {
       if (p.sizingH === "HUG") e.n.layoutSizingHorizontal = "FIXED";
@@ -412,16 +389,17 @@ function htmlBuildFixLeaf(e, ctx) {
 }
 function htmlBuildApplyFallback(e, ctx) {
   const p = e.p;
-  htmlBuildFixSelf(e, ctx);
-  for (const k of e.kids) {
+  const hugs = e.kids.map(htmlBuildHugsLine);
+  htmlBuildFixSelf(e, ctx, true);
+  e.kids.forEach((k, i) => {
     htmlBuildTry(ctx, k.p, "fallback_error", () => {
       k.n.layoutPositioning = "ABSOLUTE";
       // one-line text keeps hugging: a fixed browser width wraps it in Figma, whose Inter runs a bit wider (T-105)
       if (k.p.type === "TEXT" && htmlBuildLines(k.p) === 1 && !(k.p.text && k.p.text.maxLines)) htmlBuildHugText(k);
-      else if (!k.inst) htmlBuildResize(k.n, k.p);
+      else if (!k.inst && !hugs[i]) htmlBuildResize(k.n, k.p);
       k.n.x = k.p.x - p.x + htmlBuildAlignShift(k); k.n.y = k.p.y - p.y;
     });
-  }
+  });
   e.fb = true;
 }
 
@@ -504,7 +482,7 @@ function htmlBuildSelfCheck(root, ctx, report) {
     for (const e of rev) {
       if (e.p.type !== "FRAME" || !e.kids.length || e.fb || e.p.layoutMode === "NONE") continue;
       const flow = e.kids.filter((k) => k.p.positioning !== "ABSOLUTE");
-      if (!flow.length || !flow.every(htmlBuildSizeOk) || !flow.some((k) => k.dPos > HTML_BUILD_TOL)) continue;
+      if (!flow.length || !flow.every(htmlBuildSizeOk) || !htmlBuildMisplaced(e, flow)) continue;
       htmlBuildWarn(ctx, e.p, "absolute_fallback", "children positions off (max " + Math.round(Math.max(...flow.map((k) => k.dPos)) * 100) / 100 + " px), placed ABSOLUTE by plan boxes");
       htmlBuildApplyFallback(e, ctx);
       report.absolute_fallback++;

@@ -27,7 +27,7 @@ const mapCtx = vm.createContext({});
 ["html-map.js", "html-ds.js", "html-inst.js"].forEach((f) => vm.runInContext(src(f), mapCtx));
 function newBuild(stub) {
   const ctx = vm.createContext({ figma: stub.figma, console });
-  ["components.js", "html-ds.js", "html-inst.js", "html-img.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
+  ["components.js", "html-ds.js", "html-inst.js", "html-img.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
   return ctx;
 }
 
@@ -93,6 +93,7 @@ async function cases() {
   const E1 = { family: "Inter", style: "Regular", size: 16, lh: 24, ls: 0.5 };
   const tt = (ls) => ({ fontFamily: "Inter", fontStyle: 400, fontSize: 16, lineHeight: 24, letterSpacing: ls });
   check("r1 letter spacing 0.55 vs 0.5 matches (tolerance 0.1), 0.65 does not", m(E1, tt(0.55)) === true && m(E1, tt(0.65)) === false);
+  check("r1 T-148: SemiBold is 600, the family in any letter case; an italic style is not", m(Object.assign({}, E1, { ls: 0, style: "SemiBold" }), Object.assign(tt(0), { fontFamily: "inter", fontStyle: "Semi Bold" })) === true && m(Object.assign({}, E1, { ls: 0, style: "SemiBold Italic" }), Object.assign(tt(0), { fontStyle: "Semi Bold" })) === false);
   check("r1 style with zero letter spacing ignores the text's", m(Object.assign({}, E1, { ls: 0 }), tt(2)) === true);
 
   // rule 2: several matches: the class name decides (prefix t- dropped), else the first by name

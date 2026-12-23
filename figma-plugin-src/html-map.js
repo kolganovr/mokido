@@ -28,7 +28,7 @@ function htmlMapRgb(s) {
 }
 function htmlMapWeightName(w) {
   const t = { 100: "Thin", 200: "Extra Light", 300: "Light", 400: "Regular", 500: "Medium", 600: "Semi Bold", 700: "Bold", 800: "Extra Bold", 900: "Black" };
-  return t[Math.round((+w || 400) / 100) * 100] || "Regular";
+  return t[Math.min(900, Math.max(100, Math.round((+w || 400) / 100) * 100))];
 }
 // declared size: {k:"px",v}|{k:"fill"}|{k:"auto"}|{k:"other"}|null
 function htmlMapDsz(v) {
@@ -227,8 +227,8 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
     const l = ur.x - bx.x, r = bx.x + bx.w - (ur.x + ur.w);
     if (l > 2 && Math.abs(l - r) <= 2) align = "CENTER"; else if (l > 2 && r <= 2) align = "RIGHT";
   }
-  // T-130: multi-line text takes the browser's computed text-align (inherited from an ancestor too); a one-line text is placed by its box above
-  if (align === "LEFT" && multi) { const ta = s.textAlign; if (ta === "center") align = "CENTER"; else if (ta === "right") align = "RIGHT"; else if (ta === "justify") align = "JUSTIFIED"; }
+  // T-130: multi-line (or truncated: its box is the container's) text takes the computed text-align of its block (inherited too); a one-line text is placed by its box above
+  if (align === "LEFT" && (multi || clamp)) { const ta = E.style.textAlign; if (ta === "center") align = "CENTER"; else if (ta === "right") align = "RIGHT"; else if (ta === "justify") align = "JUSTIFIED"; }
   if (!(folded && E.name)) p.name = chars.slice(0, 40);
   p.text = { characters: chars, fontFamily: s.fontFamily, fontStyle: htmlMapWeightName(s.fontWeight), fontSize: s.fontSize, lineHeight: lh, styleName: null, align: align, autoResize: "HEIGHT", lines: multi ? Math.max(2, Math.round(ur.h / lh)) : 1, ranges: ranges };
   const deco = htmlMapDecoration(s.textDecoration);
@@ -238,6 +238,22 @@ function htmlMapTextNode(c, E, pieces, box, pc, folded) {
   p._m = { multi: multi || !!clamp };
   htmlMapSetSize(p, folded ? E : pieces[0], pc);
   return p;
+}
+
+// A hugging frame has no width for its texts to fill: they hug too (T-176: absolute badges as well).
+function htmlMapHugText(P) {
+  if (P.sizingH === "HUG") P.children.forEach((k) => { if (k.type === "TEXT" && k.sizingH === "FILL" && k.positioning !== "ABSOLUTE" && !k.text.maxLines) htmlMapTextSize(k); });
+}
+function htmlMapTextSize(k) { k.sizingH = k._m.multi ? "FIXED" : "HUG"; k.text.autoResize = k._m.multi ? "HEIGHT" : "WIDTH_AND_HEIGHT"; }
+
+// T-130: text directly in a block, alone on its line: it hugs, the container centers it (htmlMapFlow votes).
+// A FILL box as wide as the browser's glyphs loses the alignment and wraps under a wider font.
+function htmlMapOwnLine(n, kids) {
+  const a = { center: "CENTER", right: "RIGHT" }[n.style.textAlign];
+  if (a) kids.forEach((k) => {
+    if (k.type !== "TEXT" || k._n.tag !== "#text" || k.text.maxLines || kids.some((o) => o !== k && o.y < k.y + k.h - 1 && k.y < o.y + o.h - 1)) return;
+    k.text.align = a; htmlMapTextSize(k);
+  });
 }
 
 // T-131: css text-decoration-line -> Figma textDecoration
@@ -301,7 +317,7 @@ function htmlMapFlow(c, n, P, flow, kids) {
     const votes = { MIN: 0, CENTER: 0, MAX: 0 };
     flow.filter((k) => k.sizingH !== "FILL").forEach((k) => {
       const l = k.x - cx - el, r = cx + cw - er - (k.x + k.w);
-      votes[l > 1 && Math.abs(l - r) <= 1 ? "CENTER" : l > 1 && r <= 1 ? "MAX" : "MIN"]++;
+      if (l > 1 || r > 1) votes[l > 1 && Math.abs(l - r) <= 1 ? "CENTER" : l > 1 && r <= 1 ? "MAX" : "MIN"]++;
     });
     const top = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
     if (votes[top]) P.counterAxisAlignItems = top;
@@ -322,6 +338,7 @@ function htmlMapOverlay(n, P, k) {
   P.layoutMode = "VERTICAL"; P.primaryAxisAlignItems = av; P.counterAxisAlignItems = ah; P.padding = pad.map(htmlMapR2);
   k.positioning = "AUTO"; k.sizingH = "HUG"; k.sizingV = "HUG";
   if (k.type === "TEXT") k.text.autoResize = "WIDTH_AND_HEIGHT";
+  htmlMapHugText(k);
 }
 
 function htmlMapOverlaps(a, b) {
@@ -399,6 +416,7 @@ function htmlMapAbsSize(k) {
   const h = axis("width", "left", "right"), v = axis("height", "top", "bottom");
   k.sizingH = h.s; k.sizingV = v.s; k.constraints = { h: h.c, v: v.c };
   if (k.type === "TEXT") k.text.autoResize = h.s === "HUG" ? "WIDTH_AND_HEIGHT" : "HEIGHT";
+  htmlMapHugText(k);
 }
 
 // Element -> list of plan nodes (empty: nothing; one: node; collapsed wrappers give their child instead).
@@ -433,7 +451,7 @@ function htmlMapNode(c, n, pc, isRoot) {
       kids.push.apply(kids, htmlMapNode(c, k, own, false));
     }
   }
-  const dst = (n.declared && n.declared.height) || null;
+  if (own.mode === "block") htmlMapOwnLine(n, kids);
   if (!isRoot && !paint && !hasPad && !n.component) {
     if (kids.length === 1 && kids[0].positioning !== "ABSOLUTE" && htmlMapClose(kids[0], htmlMapBase(c, n, "FRAME"))) {
       c.stats.collapsed++;
@@ -504,14 +522,7 @@ function htmlMapNode(c, n, pc, isRoot) {
       k.sizingH = P.sizingH === "HUG" ? "FIXED" : "FILL"; k.text.autoResize = "HEIGHT";
     }
   });
-  if (P.sizingH === "HUG") {
-    kids.forEach((k) => {
-      if (k.type === "TEXT" && k.sizingH === "FILL" && k.positioning !== "ABSOLUTE" && !k.text.maxLines) {
-        k.sizingH = k._m.multi ? "FIXED" : "HUG";
-        k.text.autoResize = k.sizingH === "HUG" ? "WIDTH_AND_HEIGHT" : "HEIGHT";
-      }
-    });
-  }
+  htmlMapHugText(P);
   return [P];
 }
 

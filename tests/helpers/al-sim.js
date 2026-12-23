@@ -60,7 +60,7 @@ function createAlSim() {
     if (!isAL(d)) { for (const c of kids) place(c, ox + c.x, oy + c.y, c.width, c.height, res, wrapBox); return; }
     const p = pads(d), horiz = d.layoutMode === "HORIZONTAL";
     const flow = kids.filter(inFlow);
-    for (const c of kids.filter((k) => !inFlow(k))) place(c, ox + c.x, oy + c.y, c.width, c.height, res, wrapBox);
+    for (const c of kids.filter((k) => !inFlow(k))) { const s = childSize(c); place(c, ox + c.x, oy + c.y, s.w, s.h, res, wrapBox); } // an ABSOLUTE frame hugs too
     if (d.layoutMode === "GRID") {
       const cols = d.gridColumnCount || 1, gap = d.gridColumnGap || 0, avail = W - p[1] - p[3] - gap * (cols - 1);
       const sizes = d.gridColumnSizes || [];

@@ -230,7 +230,8 @@ async function htmlDsTextStyles(idx) {
 // Rule 1: family, style name (weight by the F8 table), size, line height (0.5 px; AUTO = the browser's "normal" 1.21), letter spacing when the style has one (0.1).
 function htmlDsTsMatch(e, t) {
   const fam = t.fontFamily || "Inter", st = typeof htmlBuildStyleName === "function" ? htmlBuildStyleName(t.fontStyle) : t.fontStyle;
-  if (e.family !== fam || e.style !== st || Math.abs(e.size - t.fontSize) > 0.01) return false;
+  const sameStyle = e.style === st || (typeof htmlBuildStyleKey === "function" && htmlBuildStyleKey(e.style) === htmlBuildStyleKey(st)); // T-148: "SemiBold" = "Semi Bold"
+  if (String(e.family).toLowerCase() !== fam.toLowerCase() || !sameStyle || Math.abs(e.size - t.fontSize) > 0.01) return false;
   const lh = typeof t.lineHeight === "number" ? t.lineHeight : t.fontSize * 1.21;
   if (e.lh === null ? Math.abs(lh - t.fontSize * 1.21) > 0.5 : Math.abs(e.lh - lh) > 0.5) return false;
   return !e.ls || Math.abs(e.ls - (t.letterSpacing || 0)) <= 0.1;

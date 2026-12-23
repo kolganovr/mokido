@@ -79,7 +79,7 @@ async function build(imgOver) {
     effects: [], bound: {}, component: null, text: null, build: { tokens: {}, componentHint: null }, children: [leaf(imgOver)] };
   const stub = createHtmlStub();
   const ctx = vm.createContext({ figma: stub.figma, console });
-  vm.runInContext(src("html-img.js") + "\n" + src("html-build.js"), ctx);
+  vm.runInContext(src("html-img.js") + "\n" + src("html-font.js") + "\n" + src("html-build.js"), ctx);
   const report = j(await ctx.htmlBuild({ root }, { x: 0, y: 0 }));
   const rootNode = stub.registry.get(report.root_id);
   const kid = rootNode.__d.children[0].__d;
@@ -131,7 +131,7 @@ const attr = (svg, a) => { const m = new RegExp("<svg\\b[^>]*\\s" + a + '="([^"]
   {
     const w = src("html-walk.js");
     check("walker passes alt and object-fit of an img", /node\.alt = el\.getAttribute\("alt"\)/.test(w) && /node\.objectFit = cs\.objectFit/.test(w));
-    check("build-plugin lists html-img before html-build", /"html-img", "html-build"/.test(fs.readFileSync(path.join(__dirname, "..", "scripts", "build-plugin.mjs"), "utf8")));
+    check("build-plugin lists html-img before html-build", /"html-img", "html-font", "html-build"/.test(fs.readFileSync(path.join(__dirname, "..", "scripts", "build-plugin.mjs"), "utf8")));
   }
   console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
   process.exit(failures ? 1 : 0);

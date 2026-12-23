@@ -135,7 +135,7 @@ function createHtmlStub(opts) {
       resize(w, h) {
         if (!(w >= 0.01 && h >= 0.01)) fail("resize needs sizes >= 0.01");
         d.width = w; d.height = h; d.resizes = (d.resizes || 0) + 1;
-        if (FRAMEISH.has(d.type) && d.layoutMode !== "NONE") { d.primaryAxisSizingMode = "FIXED"; d.counterAxisSizingMode = "FIXED"; } // like Figma: resize() turns hug off
+        if (FRAMEISH.has(d.type) && d.layoutMode !== "NONE") { d.primaryAxisSizingMode = "FIXED"; d.counterAxisSizingMode = "FIXED"; for (const k of ["layoutSizingHorizontal", "layoutSizingVertical"]) if (d[k] === "HUG") d[k] = "FIXED"; } // like Figma: resize() turns hug off
         if (d.type === "TEXT" && hooks.textWidth) { if (d.textAutoResize === "WIDTH_AND_HEIGHT") d.textAutoResize = "HEIGHT"; reflow(d); }
       },
       setGridChildPosition(row, col) {

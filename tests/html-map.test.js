@@ -463,5 +463,42 @@ const kids = (p) => p.children;
   } else check("05 fixture present", false, f05);
 }
 
+{ // T-130: text-align of texts that are not a lone block of their own (inheritance itself is the walker's: tests/html-walk.test.js)
+  const plainStyle = el(0, "p", [0, 0, 1, 1]).style, st = (o) => Object.assign({}, plainStyle, o);
+  const tx = (parent, s, rect, ta, o) => el(parent, "#text", rect, Object.assign({ text: s, display: "text", style: st({ textAlign: ta }) }, o));
+  const get = (plan, s) => { let r = null; (function w(n) { if (n.type === "TEXT" && n.text.characters === s) r = n; n.children.forEach(w); })(plan.root); return r; };
+  const is = (name, k, align, sizing) => check(name, !!k && k.text.align === align && k.sizingH === sizing, k && [k.text.align, k.sizingH]);
+  for (const [ta, x, align, ca] of [["center", 160, "CENTER", "CENTER"], ["right", 310, "RIGHT", "MAX"]]) {
+    nid = 0;
+    let p = run([el(null, "body", [0, 0, 400, 300], { style: st({ textAlign: ta }) }), tx(0, "Loose", [x, 0, 80 + (ta === "right" ? 10 : 0), 20], ta), el(0, "div", [0, 20, 400, 50], { style: st({ bg: "#112233ff", textAlign: ta }) })]);
+    is("text-align " + ta + ": loose text next to a block", get(p, "Loose"), align, "HUG");
+    check("text-align " + ta + ": the container aligns it, no padding is made up from the glyph box", p.root.counterAxisAlignItems === ca && p.root.padding[3] === 0 && p.root.padding[1] === 0, [p.root.counterAxisAlignItems, p.root.padding]);
+  }
+  nid = 0;
+  let p = run([el(null, "body", [0, 0, 400, 300]), tx(0, "Loose", [0, 0, 80, 20], "left"), el(0, "div", [0, 20, 400, 50], { style: st({ bg: "#112233ff" }) })]);
+  is("text-align left: loose text is as before", get(p, "Loose"), "LEFT", "FILL");
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300], { style: st({ textAlign: "center" }) }), el(0, "svg", [150, 2, 16, 16], { svg: "<svg/>" }), tx(0, "Beside", [170, 0, 80, 20], "center")]);
+  check("text-align center: text that shares its line with an icon is left to the row", get(p, "Beside").text.align === "LEFT" && p.root.layoutMode === "HORIZONTAL", [get(p, "Beside").text.align, p.root.layoutMode]);
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300]), el(0, "div", [0, 0, 300, 60], { padding: [10, 10, 10, 10], style: st({ bg: "#112233ff", textAlign: "center" }) }), el(1, "span", [20, 10, 260, 40], { display: "inline", style: st({ textAlign: "left" }) }), tx(2, "Two lines", [20, 10, 260, 40], "left")]);
+  is("the block's text-align counts, not the one of an inline span inside", get(p, "Two lines"), "CENTER", "FIXED");
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300]), el(0, "p", [0, 0, 300, 20], { style: st({ textAlign: "center", clamp: 1 }) }), tx(1, "Fits", [130, 0, 40, 20], "center", { style: st({ textAlign: "center", clamp: 1 }) })]);
+  check("text-align center survives nowrap + ellipsis", get(p, "Fits").text.align === "CENTER" && get(p, "Fits").text.maxLines === 1, get(p, "Fits").text);
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300]), el(0, "p", [0, 0, 400, 40], { style: st({ textAlign: "left" }) }), tx(1, "Own left", [0, 0, 400, 40], "left"), el(0, "p", [0, 40, 400, 40], { style: st({ textAlign: "center" }) }), tx(3, "Inherited", [0, 40, 400, 40], "center")].map((n, i) => (i ? n : Object.assign(n, { style: st({ textAlign: "center" }) }))));
+  check("a child's own text-align beats the ancestor's", get(p, "Own left").text.align === "LEFT" && get(p, "Inherited").text.align === "CENTER", [get(p, "Own left").text.align, get(p, "Inherited").text.align]);
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300]), el(0, "span", [0, 0, 120, 60], { display: "inline-block", padding: [10, 10, 10, 10], style: st({ bg: "#112233ff", textAlign: "center" }) }), tx(1, "Longest line", [10, 10, 100, 20], "center"), el(1, "br", [110, 10, 0, 20], { display: "inline" }), tx(1, "short", [40, 30, 40, 20], "center")]);
+  check("text-align center: the longest line fills a hugging box and does not outvote the centered one", p.root.children[0].counterAxisAlignItems === "CENTER" && p.root.children[0].sizingH === "HUG" && get(p, "short").sizingH === "HUG", [p.root.children[0].counterAxisAlignItems, get(p, "short")]);
+  // T-176: a text of an absolute badge hugs together with its frame
+  nid = 0;
+  p = run([el(null, "body", [0, 0, 400, 300]), el(0, "p", [0, 0, 400, 20]), tx(1, "Card", [0, 0, 60, 20], "left"), el(0, "div", [300, 8, 92, 32], { position: "absolute", padding: [6, 14, 6, 14], declared: { right: "8px" }, style: st({ bg: "#112233ff" }) }), tx(3, "Hot", [314, 14, 64, 20], "left")]);
+  is("absolute badge: its text hugs, FILL has nothing to fill", get(p, "Hot"), "LEFT", "HUG");
+  const wn = vm.runInContext("htmlMapWeightName", ctx);
+  check("weights of variable fonts: nearest hundred inside 100..900", JSON.stringify([1, 350, 449, 550, 620, 950, 1000].map(wn)) === JSON.stringify(["Thin", "Regular", "Regular", "Semi Bold", "Semi Bold", "Black", "Black"]), [1, 350, 449, 550, 620, 950, 1000].map(wn));
+}
+
 console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
 process.exit(failures ? 1 : 0);

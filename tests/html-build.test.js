@@ -31,7 +31,7 @@ function check(name, cond, extra) {
 const eq = (name, got, want) => check(name, JSON.stringify(got, round) === JSON.stringify(want, round), { got, want });
 const near = (name, got, want, eps = 1e-6) => check(name, Math.abs(got - want) <= eps, { got, want });
 
-const SOURCE = fs.readFileSync(path.join(path.dirname(SRC), "html-img.js"), "utf8") + "\n" + fs.readFileSync(SRC, "utf8");
+const SOURCE = fs.readFileSync(path.join(path.dirname(SRC), "html-img.js"), "utf8") + "\n" + fs.readFileSync(path.join(path.dirname(SRC), "html-font.js"), "utf8") + "\n" + fs.readFileSync(SRC, "utf8");
 function load(stub) {
   const ctx = vm.createContext({ figma: stub.figma, console });
   vm.runInContext(SOURCE, ctx);
@@ -59,7 +59,7 @@ const stubKids = (n) => (n.children || []);
 
 // ---- tree comparison: the created nodes against the plan ----
 const isAL = (p) => p.layoutMode === "HORIZONTAL" || p.layoutMode === "VERTICAL";
-function expectedFont(known, p, style) { return known.has((p.text.fontFamily || "Inter") + "|" + style) ? { family: p.text.fontFamily || "Inter", style } : { family: "Inter", style: "Regular" }; }
+function expectedFont(known, p, style) { return known.has((p.text.fontFamily || "Inter") + "|" + style) ? { family: p.text.fontFamily || "Inter", style } : { family: "Inter", style: known.has("Inter|" + style) ? style : "Regular" }; }
 function compareNode(tag, p, n, par, known, plan) {
   const nm = tag + " " + p.name;
   const d = n.__d;
@@ -285,7 +285,7 @@ async function buildFixture(name, opts, oopts) {
     check("03: font_fallback names the missing font", fw.some((m) => /Fancy Sans Black/.test(m)) && fw.some((m) => /Fancy Sans Bold/.test(m)), fw);
     check("03: missing fonts were really tried", b.stub.state.fontLoads.includes("Fancy Sans|Black"), b.stub.state.fontLoads);
     const fancy = b.stub.registry.get(b.report.root_id).__d.children[b.plan.root.children.findIndex((c) => c.name === "fancy")].__d;
-    eq("03: the text fell back to Inter Regular", fancy.fontName, { family: "Inter", style: "Regular" });
+    eq("03: the text fell back to Inter of the same weight", fancy.fontName, { family: "Inter", style: "Black" });
     eq("03: range end clamped to the text length", fancy.ranges.filter((r) => r.kind === "fills").map((r) => [r.start, r.end]), [[0, 5], [15, 19]]);
     const body = b.stub.registry.get(b.report.root_id).__d;
     eq("03: body gradient stops (to bottom, 3 stops with rgba and transparent)", body.fills[0].gradientStops.map((s) => [Math.round(s.position * 100) / 100, Math.round(s.color.a * 100) / 100]), [[0, 1], [0.6, 0.5], [1, 0]]);
@@ -442,6 +442,62 @@ async function buildFixture(name, opts, oopts) {
     eq("wrap guard: counters (fixed 2, still wrapped 2)", [r.text_fixed, r.text_wrapped], [2, 2]);
     eq("wrap guard: a text_wrapped warning per unresolved text", r.warnings.filter((w) => w.code === "text_wrapped").length, 2);
     check("wrap guard: the warning names the text and both line counts", r.warnings.some((w) => w.code === "text_wrapped" && /3 lines, browser had 2/.test(w.msg) && /Far too long/.test(w.msg)), r.warnings);
+  }
+
+  // ================= T-148: one weight, several spellings =================
+  {
+    const plan = (family, style) => { const p = readPlan("02_cards"); const walk = (n) => { if (n.type === "TEXT") { n.text.fontFamily = family; n.text.fontStyle = style; n.text.ranges = []; } (n.children || []).forEach(walk); }; walk(p.root); return p; };
+    const run = async (fonts, family, style, list) => {
+      const stub = createHtmlStub({ fonts }), p = plan(family, style);
+      let asked = 0;
+      if (list !== null) stub.figma.listAvailableFontsAsync = async () => { asked++; return (list || fonts).map((f) => ({ fontName: { family: f.split("|")[0], style: f.split("|")[1] } })); };
+      const r = await load(stub).htmlBuild(p, {});
+      const used = new Set([...stub.registry.values()].filter((n) => n.type === "TEXT").map((n) => n.fontName.family + "|" + n.fontName.style));
+      return { used: [...used], codes: codes(r).filter((c) => c === "font_fallback").length, asked };
+    };
+    eq("font: 600 finds SemiBold without a space", await run(["Geologica|Regular", "Geologica|SemiBold"], "Geologica", "Semi Bold"), { used: ["Geologica|SemiBold"], codes: 0, asked: 1 });
+    eq("font: 800 finds ExtraBold", (await run(["Onest|ExtraBold", "Onest|Bold"], "Onest", "Extra Bold")).used, ["Onest|ExtraBold"]);
+    eq("font: 600 finds Demi Bold", (await run(["Foo|Demi Bold", "Foo|Bold"], "Foo", "Semi Bold")).used, ["Foo|Demi Bold"]);
+    eq("font: an italic is not taken for the upright weight", (await run(["Foo|SemiBold Italic"], "Foo", "Semi Bold")).used, ["Inter|Semi Bold"]);
+    eq("font: the exact name loads without asking for the list", (await run(["Foo|Semi Bold"], "Foo", "Semi Bold")).asked, 0);
+    eq("font: a missing family keeps the weight on Inter, with a warning", await run([], "Nope", "Semi Bold"), { used: ["Inter|Semi Bold"], codes: 1, asked: 1 });
+    eq("font: no font list in the API, still Inter of the weight", (await run([], "Nope", "Bold", null)).used, ["Inter|Bold"]);
+    eq("font: the family is found in any letter case", (await run(["Foo Sans|Bold"], "foo sans", "Bold")).used, ["Foo Sans|Bold"]);
+    // the family has no such weight: the nearest one of the same family, as css does it, with a warning
+    const FOUR = ["Foo|Light", "Foo|Regular", "Foo|Medium", "Foo|Bold", "Foo|Bold Italic", "Foo|Condensed Bold"];
+    for (const [ask, got] of [["Semi Bold", "Bold"], ["Black", "Bold"], ["Thin", "Light"], ["Extra Light", "Light"]]) eq("font: " + ask + " is missing in the family -> " + got, await run(FOUR, "Foo", ask), { used: ["Foo|" + got], codes: 1, asked: 1 });
+    eq("font: no Regular -> Medium before Light", (await run(["Foo|Light", "Foo|Medium"], "Foo", "Regular")).used, ["Foo|Medium"]);
+    eq("font: no Medium -> Regular before Bold", (await run(["Foo|Bold", "Foo|Regular"], "Foo", "Medium")).used, ["Foo|Regular"]);
+    eq("font: italic finds an italic of the family, not an upright", (await run(["Foo|Bold", "Foo|SemiBold Oblique"], "Foo", "Semi Bold Italic")).used, ["Foo|SemiBold Oblique"]);
+    eq("font: css numbers, 950 is Black and 350 is Regular", [(await run(["Foo|Black"], "Foo", 950)).used, (await run(["Foo|Regular"], "Foo", 350)).used], [["Foo|Black"], ["Foo|Regular"]]);
+    // a failing list is no reason to fail the build
+    {
+      const stub = createHtmlStub({ fonts: [] });
+      stub.figma.listAvailableFontsAsync = async () => { throw new Error("no list"); };
+      const r = await load(stub).htmlBuild(plan("Nope", "Semi Bold"), {});
+      check("font: listAvailableFontsAsync rejects -> Inter of the weight, the build goes on", r.root_id && codes(r).filter((c) => c === "font_fallback").length === 1 && [...stub.registry.values()].filter((n) => n.type === "TEXT").every((n) => n.fontName.style === "Semi Bold"), codes(r));
+    }
+    // a range with another weight resolves on its own, in the same family
+    {
+      const stub = createHtmlStub({ fonts: ["Foo|Regular", "Foo|SemiBold"] }), p = plan("Foo", "Regular");
+      stub.figma.listAvailableFontsAsync = async () => ["Regular", "SemiBold"].map((style) => ({ fontName: { family: "Foo", style } }));
+      (function walk(n) { if (n.type === "TEXT") n.text.ranges = [{ start: 0, end: 1, fontStyle: "Semi Bold" }]; (n.children || []).forEach(walk); })(p.root);
+      const r = await load(stub).htmlBuild(p, {}), t = [...stub.registry.values()].map((n) => n.__d).filter((d) => d.type === "TEXT");
+      check("font: a 600 range in a 400 text takes the family's SemiBold", !codes(r).includes("font_fallback") && !codes(r).includes("range_error") && t.every((d) => d.fontName.style === "Regular" && d.ranges.some((x) => JSON.stringify(x).includes("SemiBold"))), [codes(r), t[0].ranges]);
+    }
+  }
+
+  // ================= T-176: a pill hugs its text, the browser width is not forced on it =================
+  {
+    const pill = (plan) => { const c = plan.root.children[1].children[1]; c.sizingH = "HUG"; c.sizingV = "HUG"; c.children.forEach((k) => { if (k.type === "TEXT") { k.inPill = true; k.sizingH = "HUG"; k.text.lines = 1; k.text.autoResize = "WIDTH_AND_HEIGHT"; } }); };
+    const wider = (dh) => (pn, box) => (pn.name === "Card 2" ? Object.assign({}, box, { width: box.width + 20, height: box.height + dh }) : pn.inPill ? Object.assign({}, box, { width: box.width + 20 }) : null);
+    const card = (b) => b.stub.registry.get(b.report.root_id).__d.children[1].__d.children[1].__d;
+    let b = await buildFixture("02_cards", {}, { mutate: pill, perturb: wider(0) });
+    eq("pill: a wider font leaves the frame hugging in both axes", [card(b).layoutSizingHorizontal, card(b).layoutSizingVertical], ["HUG", "HUG"]);
+    b = await buildFixture("02_cards", {}, { mutate: pill, perturb: wider(6) });
+    eq("pill: a wrong height is fixed, the width still hugs", [card(b).layoutSizingHorizontal, card(b).layoutSizingVertical, card(b).height], ["HUG", "FIXED", 220]);
+    b = await buildFixture("02_cards", {}, { mutate: (p) => { pill(p); p.root.children[1].children[1].children[0].text.lines = 2; }, perturb: wider(0) });
+    eq("pill: a frame with a multi-line text is still fixed at the browser width", card(b).layoutSizingHorizontal, "FIXED");
   }
 
   // ================= T-103: image fill of a container, truncated text =================

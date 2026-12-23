@@ -27,7 +27,7 @@ const mapCtx = vm.createContext({});
 ["html-map.js", "html-ds.js"].forEach((f) => vm.runInContext(src(f), mapCtx));
 function newBuild(stub) {
   const ctx = vm.createContext({ figma: stub.figma, console });
-  ["html-ds.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
+  ["html-ds.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
   return ctx;
 }
 
