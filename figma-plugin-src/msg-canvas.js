@@ -94,12 +94,8 @@ async function onRollback(msg) {
 
   try {
     const result = rollbackCheckpoint(checkpoint_id || 'last');
-    if (autoZoomEnabled) {
-      try {
-        const restoredNodes = result.restored.map(nid => figma.getNodeById(nid)).filter(Boolean);
-        if (restoredNodes.length > 0) figma.viewport.scrollAndZoomIntoView(restoredNodes);
-      } catch (e) {}
-    }
+    commitUndoStep();
+    zoomToNodes(result.restored);
     figma.notify(`Rolled back "${result.label}" (${result.removed.length} removed, ${result.restored.length} restored)`, { timeout: 3500 });
     figma.ui.postMessage({ type: 'RESULT', id, success: true, description: actionLabel, result, startTime });
   } catch (err) {

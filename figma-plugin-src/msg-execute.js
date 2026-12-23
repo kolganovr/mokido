@@ -1,7 +1,32 @@
+// Closes one undo step in Figma: without it consecutive plugin edits merge into a single
+// Ctrl+Z. The edit is already on the canvas, so a failure here must not fail the call.
+function commitUndoStep() {
+  try {
+    if (typeof figma.commitUndo === 'function') figma.commitUndo();
+  } catch (e) {}
+}
+
+// Moves the viewport to nodes an action created or changed. Skips ids that no longer exist
+// and nodes on other pages: scrollAndZoomIntoView only accepts nodes of the current page.
+function zoomToNodes(nodeIds) {
+  if (!autoZoomEnabled) return;
+  try {
+    const nodes = [];
+    for (const nid of new Set(nodeIds)) {
+      const node = figma.getNodeById(nid);
+      if (!node || node.removed || node.type === 'PAGE') continue;
+      let page = node.parent;
+      while (page && page.type !== 'PAGE') page = page.parent;
+      if (page && page.id === figma.currentPage.id) nodes.push(node);
+    }
+    if (nodes.length > 0) figma.viewport.scrollAndZoomIntoView(nodes);
+  } catch (e) {}
+}
+
 async function onExecute(msg) {
   const {
     id, code, description, capture, scale = 1, max_px, autoZoom = true, startTime,
-    capture_node_ids, diff
+    capture_node_ids, diff, writes
   } = msg;
   const actionLabel = description || "AI Command Execution";
   const execStart = Date.now();
@@ -34,6 +59,17 @@ async function onExecute(msg) {
   // without requiring the agent to opt in. See "Checkpoint Journal" above.
   const cp = beginCheckpoint(actionLabel);
   const trackingFigma = createTrackingFigma();
+
+  // Direct edits (node.fills = ...) never reach the journal, so the server's flag decides for
+  // them. No flag (an older server) counts as a write.
+  let undoCommitted = false;
+  const commitUndoIfWrote = (journal) => {
+    const wrote = writes !== false || journal.created.length > 0 || journal.modified.length > 0;
+    if (wrote && !undoCommitted) {
+      undoCommitted = true;
+      commitUndoStep();
+    }
+  };
 
   let beforeShot = null;
   let beforeShotNote = null;
@@ -75,16 +111,17 @@ async function onExecute(msg) {
     BRIDGE_STATE.lastResult = result;
 
     const selection = figma.currentPage.selection;
-    if (selection.length > 0) {
+    const journaled = cpResult.created.concat(cpResult.modified);
+    // Placement moves nodes: a read must not trigger it.
+    if (smartPlacementEnabled && (writes !== false || journaled.length > 0)) {
       for (const selNode of selection) {
-        if (smartPlacementEnabled && selNode.parent === figma.currentPage && selNode.x === 0 && selNode.y === 0) {
+        if (selNode.parent === figma.currentPage && selNode.x === 0 && selNode.y === 0) {
           autoPositionIfColliding(selNode, 80);
         }
       }
-      if (autoZoom && autoZoomEnabled) {
-        figma.viewport.scrollAndZoomIntoView(selection);
-      }
     }
+    commitUndoIfWrote(cpResult);
+    if (autoZoom) zoomToNodes(journaled);
 
     let screenshot = null;
     let screenshots = null;
@@ -169,7 +206,8 @@ async function onExecute(msg) {
       figma.ui.postMessage(envelope);
     }
   } catch (err) {
-    cp.commit(); // whatever WAS created before the throw is still on canvas and rollback-eligible
+    // Whatever was changed before the throw is still on the canvas: rollback-eligible, one undo step.
+    commitUndoIfWrote(cp.commit());
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}
@@ -198,7 +236,7 @@ async function onExecute(msg) {
 }
 
 async function onScreenshot(msg) {
-  const { id, nodeIds, scale = 1, max_px, description = "Screenshot capture", autoZoom = true, startTime } = msg;
+  const { id, nodeIds, scale = 1, max_px, description = "Screenshot capture", startTime } = msg;
 
   let targets = [];
   if (nodeIds && typeof nodeIds === 'string' && nodeIds.trim().length > 0) {
@@ -211,10 +249,6 @@ async function onScreenshot(msg) {
 
   if (targets.length === 0) {
     targets = figma.currentPage.selection.length > 0 ? figma.currentPage.selection : [figma.currentPage];
-  }
-
-  if (autoZoom && autoZoomEnabled && targets.length > 0) {
-    figma.viewport.scrollAndZoomIntoView(targets);
   }
 
   figma.notify(`Capturing screenshot (${targets.map(t => t.name).join(', ')})...`, { timeout: 2500 });

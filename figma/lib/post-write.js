@@ -30,6 +30,7 @@ async function afterWriteOutline(code, response, target) {
     const r = await sendCommandToPlugin({
       code: buildInspectCode(flow ? { node_ids: ids, view: "flow", screens: true } : { node_ids: ids, depth: ids.length <= AFTER_WRITE_DEEP_IDS ? 1 : 0, notes: true }),
       description: "Inspect (after write)",
+      writes: false,
       target: target
     }, TIMEOUTS.fast);
     let outline = r && r.result && (flow ? r.result.flow : r.result.outline);

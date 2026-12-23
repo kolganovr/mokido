@@ -15,7 +15,7 @@ const { jobs, JOBS_MAX, readJobSnapshot, touchJob, sweepJobs, takeLate, settleCo
 const { MCP_CLIENT, activeOutputCeiling, outputBudgetInfo, similarHint, truncationNote } = require("./lib/budget");
 const { pngSize, collectImages, buildStructuredResult, captureOptions, buildErrorEnvelope, checkAgentSyntax, applyLineOffset, applyTokenBudget } = require("./lib/result");
 const { buildInspectCode } = require("./lib/inspect-code");
-const { WHAT_YOU_GET, CAPS_NOTE, classifyScript, resultIds, suggestInspect, pageWideScan, rewriteComponentize } = require("./lib/classify");
+const { WHAT_YOU_GET, CAPS_NOTE, classifyScript, mayWrite, resultIds, suggestInspect, pageWideScan, rewriteComponentize } = require("./lib/classify");
 const { OVERLAY_LINKED, linkOverlay, linkedOverlay, unlinkCheckpoint, overlayCall, overlayPairs, overlayDone } = require("./lib/overlay");
 const { READ_STATE, macroGuard, readGuard, guardRefusal, readNudge, resetReadStreak } = require("./lib/guards");
 const { afterWriteOutline, postWrite } = require("./lib/post-write");
@@ -36,7 +36,7 @@ if (require.main === module) {
   module.exports = {
     TOOLS, SERVER_INSTRUCTIONS, ECONOMY, TIMEOUTS, CAPS_NOTE, WHAT_YOU_GET,
     shrinkToBudget, pngSize, collectImages, buildStructuredResult, captureOptions, getActiveTools,
-    buildInspectCode, applyTokenBudget, byteLength, outputBudgetInfo, truncationNote, similarHint, afterWriteOutline, readNudge, classifyScript, suggestInspect, READ_STATE, postWrite, resetReadStreak, readGuard, guardRefusal, pageWideScan, macroGuard, overlayCall, overlayDone, OVERLAY_LINKED, linkOverlay, linkedOverlay, unlinkCheckpoint, resultIds, overlayPairs, withFontMemo, stripFontMemo, FONT_MEMO_PRELUDE, shieldParams, rewriteComponentize, compressValidationError, readJobSnapshot, jobs, MCP_CLIENT, activeOutputCeiling, applyLineOffset, checkAgentSyntax, buildErrorEnvelope, isNewerVersion, updateNotice,
+    buildInspectCode, applyTokenBudget, byteLength, outputBudgetInfo, truncationNote, similarHint, afterWriteOutline, readNudge, classifyScript, mayWrite, suggestInspect, READ_STATE, postWrite, resetReadStreak, readGuard, guardRefusal, pageWideScan, macroGuard, overlayCall, overlayDone, OVERLAY_LINKED, linkOverlay, linkedOverlay, unlinkCheckpoint, resultIds, overlayPairs, withFontMemo, stripFontMemo, FONT_MEMO_PRELUDE, shieldParams, rewriteComponentize, compressValidationError, readJobSnapshot, jobs, MCP_CLIENT, activeOutputCeiling, applyLineOffset, checkAgentSyntax, buildErrorEnvelope, isNewerVersion, updateNotice,
     ORIGIN_ID, state, lateBlock, attachLate, proxyToMaster, sendCommandToPlugin, JOBS_MAX, touchJob, sweepJobs, takeLate, settleCommand, findBusyJob, failCommandsOfClient
   };
 }

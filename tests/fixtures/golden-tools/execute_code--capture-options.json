@@ -19,6 +19,7 @@
         "figma.getNodeById('1:2').x = 5;"
       ],
       "description": "Move",
+      "writes": true,
       "capture": true,
       "capture_node_ids": [
         "1:2",
@@ -173,7 +174,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

@@ -12,6 +12,7 @@
         "return bridge.state.big;"
       ],
       "description": "Execute JS Code",
+      "writes": false,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,
@@ -163,7 +164,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

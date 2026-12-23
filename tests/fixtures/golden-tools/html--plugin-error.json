@@ -11,6 +11,7 @@
         "return await bridge.fromHtml(\"<p>x</p>\", {});"
       ],
       "description": "HTML to Figma",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

@@ -79,12 +79,7 @@
    }
   ],
   "currentPage": "0:1",
-  "viewport": [
-   [
-    "1:1",
-    "1:2"
-   ]
-  ],
+  "viewport": [],
   "notifies": [
    {
     "text": "Capturing screenshot (Fine, Broken)...",

@@ -1368,6 +1368,102 @@ sc("list_checkpoints-bridge-api-shows-the-same-journal", async (c) => {
 
 //@@SCENARIOS
 
+// ---- undo steps and zoom, asserted directly (no fixtures) -------------------
+async function undoAndZoomChecks() {
+  // One document per case; run() reports what a single message did.
+  const setup = () => {
+    const stub = createFigmaStub();
+    const send = loadPlugin(stub);
+    const user = stub.add("FRAME", { name: "User frame", x: 500, y: 500 });
+    const other = stub.add("FRAME", { name: "Other", x: 900, y: 500 });
+    stub.figma.currentPage.selection = [user];
+    let seq = 0;
+    const run = async (msg) => {
+      const s = stub.state;
+      const from = { undo: s.undoCommits.length, zoom: s.viewport.length, posted: s.posted.length };
+      await send(Object.assign({ id: "m" + (++seq) }, msg));
+      const undo = s.undoCommits.slice(from.undo);
+      const results = s.posted.filter(m => m.type === "RESULT");
+      return { undo: undo.length, undoBeforeResult: undo.every(n => n === results.length - 1), zoom: s.viewport.slice(from.zoom), result: results[results.length - 1] };
+    };
+    const exec = (code, more) => run(Object.assign({ type: "EXECUTE", code, autoZoom: true }, more || {}));
+    return { stub, user, other, run, exec };
+  };
+  const is = (name, r, want) => {
+    const got = { ok: r.result.success, undo: r.undo, zoom: r.zoom };
+    check("undo/zoom: " + name, JSON.stringify(got) === JSON.stringify(want) && r.undoBeforeResult, JSON.stringify(got));
+  };
+
+  let t = setup();
+  is("a read marked writes:false does neither", await t.exec("return 1;", { writes: false }), { ok: true, undo: 0, zoom: [] });
+  is("a failed read does neither", await t.exec("throw new Error('x');", { writes: false }), { ok: false, undo: 0, zoom: [] });
+  is("a read with capture does neither", await t.exec("return 1;", { writes: false, capture: true }), { ok: true, undo: 0, zoom: [] });
+  is("a direct edit commits, the journal is empty so no zoom", await t.exec("figma.getNodeById('" + t.other.id + "').opacity = 0.5;", { writes: true }), { ok: true, undo: 1, zoom: [] });
+  is("no flag (older server) commits, never zooms to the selection", await t.exec("return 1;"), { ok: true, undo: 1, zoom: [] });
+  is("a snapshotted node is zoomed to, not the selection", await t.exec("const n = figma.getNodeById('" + t.other.id + "'); bridge.snapshot(n); n.x = 910;", { writes: true }), { ok: true, undo: 1, zoom: [[t.other.id]] });
+  is("a non-empty journal is a write even with writes:false", await t.exec("bridge.shift('" + t.other.id + "', { dx: 5 });", { writes: false }), { ok: true, undo: 1, zoom: [[t.other.id]] });
+  let r = await t.exec("const f = figma.createFrame(); return f.id;", { writes: true });
+  is("a created node is zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
+  is("autoZoom:false on the call only stops the zoom", await t.exec("figma.createFrame();", { writes: true, autoZoom: false }), { ok: true, undo: 1, zoom: [] });
+  is("a write that fails halfway commits once", await t.exec("figma.createFrame(); throw new Error('x');", { writes: true }), { ok: false, undo: 1, zoom: [] });
+  is("a direct edit that fails halfway commits once", await t.exec("figma.getNodeById('" + t.other.id + "').opacity = 1; throw new Error('x');", { writes: true }), { ok: false, undo: 1, zoom: [] });
+  r = await t.exec("const gone = figma.createFrame(); const kept = figma.createFrame(); gone.remove(); return kept.id;", { writes: true });
+  is("a node removed by the same script is skipped", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
+  is("only removed nodes: no zoom", await t.exec("figma.createFrame().remove();", { writes: true }), { ok: true, undo: 1, zoom: [] });
+
+  t = setup();
+  const page2 = t.stub.page("Page 2");
+  is("a node on another page: no zoom, the call succeeds", await t.exec("const f = figma.createFrame(); figma.getNodeById('" + page2.id + "').appendChild(f);", { writes: true }), { ok: true, undo: 1, zoom: [] });
+  r = await t.exec("const a = figma.createFrame(); figma.getNodeById('" + page2.id + "').appendChild(a); return figma.createFrame().id;", { writes: true });
+  is("nodes on two pages: only the current page is zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
+
+  t = setup();
+  t.stub.hooks.notifyThrows = (text) => / done!$/.test(text);
+  is("a failure after the undo step does not add a second one", await t.exec("figma.createRectangle().x = 700; return 1;", { writes: true }), { ok: false, undo: 1, zoom: [["1:15"]] });
+
+  t = setup();
+  t.stub.hooks.failUndo = true;
+  is("a throwing commitUndo keeps the write successful", await t.exec("figma.getNodeById('" + t.other.id + "').x = 1;", { writes: true }), { ok: true, undo: 1, zoom: [] });
+  delete t.stub.figma.commitUndo;
+  is("a missing commitUndo keeps the write successful", await t.exec("figma.getNodeById('" + t.other.id + "').x = 2;", { writes: true }), { ok: true, undo: 0, zoom: [] });
+
+  t = setup();
+  t.user.x = 0; t.user.y = 0;
+  t.other.x = 0; t.other.y = 0;
+  await t.exec("return 1;", { writes: false });
+  check("undo/zoom: a read does not re-place the selected node", t.user.x === 0 && t.user.y === 0, t.user.x + "," + t.user.y);
+
+  t = setup();
+  is("SCREENSHOT does neither", await t.run({ type: "SCREENSHOT", nodeIds: t.other.id, autoZoom: true }), { ok: true, undo: 0, zoom: [] });
+  for (const type of ["READ_CANVAS", "GET_CANVAS_LAYOUT", "LIST_CHECKPOINTS", "FIND_COMPONENTS", "GET_VARIABLES"]) {
+    is(type + " does neither", await t.run({ type }), { ok: true, undo: 0, zoom: [] });
+  }
+  r = await t.run({ type: "INSERT_SVG", svg_code: "<svg width=\"10\" height=\"10\"></svg>", capture: true });
+  is("INSERT_SVG commits once and zooms to the new node", r, { ok: true, undo: 1, zoom: [[r.result.targetId]] });
+  is("INSERT_SVG that fails before creating anything does neither", await t.run({ type: "INSERT_SVG", svg_code: "nope" }), { ok: false, undo: 0, zoom: [] });
+  is("ROLLBACK of a creation commits once", await t.run({ type: "ROLLBACK", checkpoint_id: "last" }), { ok: true, undo: 1, zoom: [] });
+  is("ROLLBACK that finds nothing does neither", await t.run({ type: "ROLLBACK", checkpoint_id: "cp_none" }), { ok: false, undo: 0, zoom: [] });
+  await t.exec("bridge.shift('" + t.other.id + "', { dx: 5 });", { writes: true });
+  is("ROLLBACK of an edit zooms to the restored node", await t.run({ type: "ROLLBACK", checkpoint_id: "last" }), { ok: true, undo: 1, zoom: [[t.other.id]] });
+
+  t = setup();
+  const comp = t.stub.add("COMPONENT", { name: "Badge", componentProperties: {} });
+  const text = t.stub.add("TEXT", { name: "Leaf" });
+  r = await t.run({ type: "INSERT_COMPONENT_INSTANCE", component_id: comp.id, capture: true });
+  is("INSERT_COMPONENT_INSTANCE commits once and zooms to the instance", r, { ok: true, undo: 1, zoom: [[r.result.targetId]] });
+  is("INSERT_COMPONENT_INSTANCE that fails after creating commits once", await t.run({ type: "INSERT_COMPONENT_INSTANCE", component_id: comp.id, target_parent_id: text.id }), { ok: false, undo: 1, zoom: [] });
+  is("INSERT_COMPONENT_INSTANCE without a component does neither", await t.run({ type: "INSERT_COMPONENT_INSTANCE", component_id: "9:9" }), { ok: false, undo: 0, zoom: [] });
+
+  t = setup();
+  t.stub.collections.push({ id: "VC:1", name: "Theme", defaultModeId: "m1", modes: [{ modeId: "m1", name: "Light" }, { modeId: "m2", name: "Dark" }] });
+  is("SET_VARIABLES_MODE commits once", await t.run({ type: "SET_VARIABLES_MODE", collection_name: "Theme", mode_name: "Dark" }), { ok: true, undo: 1, zoom: [] });
+  is("SET_VARIABLES_MODE with an unknown mode does neither", await t.run({ type: "SET_VARIABLES_MODE", collection_name: "Theme", mode_name: "Sepia" }), { ok: false, undo: 0, zoom: [] });
+
+  t = setup();
+  await t.run({ type: "SET_PAUSED", value: true }).catch(() => {});
+  is("a paused write does neither", await t.exec("figma.createFrame();", { writes: true }), { ok: false, undo: 0, zoom: [] });
+}
+
 // ---------------------------------------------------------------------------
 async function main() {
   fs.mkdirSync(FIX_DIR, { recursive: true });
@@ -1388,6 +1484,7 @@ async function main() {
     const d = firstDiff(JSON.parse(text), expected);
     check(s.name, d === null, d && cut(d));
   }
+  await undoAndZoomChecks();
   // A fixture without a scenario is a deleted/renamed scenario nobody noticed.
   for (const f of fs.readdirSync(FIX_DIR)) {
     if (f.endsWith(".json") && !names.has(f.slice(0, -5))) {
@@ -1417,9 +1514,10 @@ main().catch((e) => { console.error(e); process.exitCode = 1; finished = true; }
 // - INSERT_COMPONENT_INSTANCE: `created` lists the instance id twice (createInstance patch + recordCreated);
 //   `properties` are ignored for a plain COMPONENT (only applied for COMPONENT_SET variants); the warnings are
 //   reported twice (result.warnings and top-level warnings).
-// - EXECUTE: selecting an existing top-level frame at 0,0 moves it (autoPositionIfColliding on selection);
+// - EXECUTE: selecting an existing top-level frame at 0,0 moves it (autoPositionIfColliding on selection,
+//   skipped for a read the server marked writes: false);
 //   a throwing figma.notify on the "done" toast turns a finished edit into a failure envelope.
-// - SCREENSHOT: figma.notify / scrollAndZoomIntoView failures escape the handler (nothing is posted).
+// - SCREENSHOT: figma.notify failures escape the handler (nothing is posted).
 // - SET_VARIABLES_MODE: empty/missing collection_name or mode_name matches the first collection / mode.
 // - INSERT_SVG / INSERT_COMPONENT_INSTANCE: after an insert the new node is selected, so the next insert without
 //   target_parent_id nests inside it when it is a FRAME.

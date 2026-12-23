@@ -12,6 +12,7 @@
         "}"
       ],
       "description": "Execute JS Code",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

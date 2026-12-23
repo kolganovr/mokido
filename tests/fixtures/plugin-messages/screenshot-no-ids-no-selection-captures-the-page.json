@@ -106,11 +106,7 @@
    }
   ],
   "currentPage": "0:1",
-  "viewport": [
-   [
-    "0:1"
-   ]
-  ],
+  "viewport": [],
   "notifies": [
    {
     "text": "Capturing screenshot (Page 1)...",

@@ -104,6 +104,7 @@ async function onSetVariablesMode(msg) {
     }
 
     targetNode.setExplicitVariableModeForCollection(col, targetMode.modeId);
+    commitUndoStep();
 
     let screenshot = null;
     let captureNote = null;
@@ -162,6 +163,7 @@ async function onInsertSvg(msg) {
 
   const actionLabel = `Insert SVG "${name || 'Vector'}"`;
   const cp = beginCheckpoint(actionLabel);
+  let undoCommitted = false;
   let runningToast = null;
   if (allowCanvasToast()) {
     try { runningToast = figma.notify(`Inserting vector SVG...`, { timeout: 15000 }); } catch (e) {}
@@ -240,9 +242,9 @@ async function onInsertSvg(msg) {
 
     // 6. Viewport Focus & Capture
     figma.currentPage.selection = [finalNode];
-    if (autoZoomEnabled) {
-      figma.viewport.scrollAndZoomIntoView([finalNode]);
-    }
+    commitUndoStep();
+    undoCommitted = true;
+    zoomToNodes([finalNode.id]);
 
     let screenshot = null;
     let captureNote = null;
@@ -284,7 +286,8 @@ async function onInsertSvg(msg) {
       startTime: startTime
     });
   } catch (err) {
-    cp.commit();
+    // A failure after the nodes were created leaves them on the canvas.
+    if (cp.commit().created.length > 0 && !undoCommitted) commitUndoStep();
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}

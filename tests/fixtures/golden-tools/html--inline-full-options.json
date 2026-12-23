@@ -22,6 +22,7 @@
         "return await bridge.fromHtml(\"<div style=\\\"display:flex\\\">Тест \\\"q\\\"</div>\", {\"widths\":[1440,390],\"height\":800,\"name\":\"Landing\",\"parent\":\"1:1\",\"x\":10,\"y\":20});"
       ],
       "description": "HTML to Figma: Landing",
+      "writes": true,
       "capture": true,
       "capture_node_ids": null,
       "diff": false,
@@ -173,7 +174,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

@@ -11,6 +11,7 @@
         "for (const n of figma.currentPage.findAll(n => n.type === 'TEXT')) { n.name = 'x'; } return 1;"
       ],
       "description": "Execute JS Code",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

@@ -13,6 +13,7 @@
         "figma.getNodeById('1:2').opacity = 0.4; return 1;"
       ],
       "description": "Slow write",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

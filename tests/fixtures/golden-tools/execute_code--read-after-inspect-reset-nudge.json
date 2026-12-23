@@ -11,6 +11,7 @@
         "const n = figma.getNodeById('1:3'); return n.characters;"
       ],
       "description": "Execute JS Code",
+      "writes": false,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

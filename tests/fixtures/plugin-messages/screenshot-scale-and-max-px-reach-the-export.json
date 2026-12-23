@@ -130,20 +130,7 @@
    }
   ],
   "currentPage": "0:1",
-  "viewport": [
-   [
-    "1:1"
-   ],
-   [
-    "1:1"
-   ],
-   [
-    "1:1"
-   ],
-   [
-    "1:1"
-   ]
-  ],
+  "viewport": [],
   "notifies": [
    {
     "text": "Capturing screenshot (Big)...",

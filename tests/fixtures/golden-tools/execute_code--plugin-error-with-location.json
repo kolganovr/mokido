@@ -11,6 +11,7 @@
         "foo(1);"
       ],
       "description": "Execute JS Code",
+      "writes": false,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,

@@ -33,7 +33,8 @@
         "          }));",
         "        "
       ],
-      "description": "Get Selected Nodes"
+      "description": "Get Selected Nodes",
+      "writes": false
     }
   ],
   "reply": {

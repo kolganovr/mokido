@@ -179,6 +179,23 @@ return cb.map(c => c.componentProperties);`;
   check("classify T-080: a method on bridge.require(...) is a write, not a read; a read-named one stays a read",
     srv.classifyScript(REQ_W) === "write" && srv.classifyScript(REQ_R) === "read" && srv.readGuard(REQ_W) === null, [srv.classifyScript(REQ_W), srv.classifyScript(REQ_R)]);
 
+  const readMarks = [READ_SECTIONS, READ_TABLE, READ_FONT, READ_CB, STASH, CHEAP, REQ_R, "return 1;",
+    "const out = {}; const list = []; for (const id of ['1:2']) { out[id] = figma.getNodeById(id).width; list[0] = id; } return { ...out, m: Object.assign({}, out) };",
+    "return figma.getNodeById('1:2').x === 3;"];
+  check("mayWrite: reads", readMarks.every(c => srv.mayWrite(c) === false), readMarks.filter(c => srv.mayWrite(c)));
+  const writeMarks = [WRITE_MOVE, WRITE_SECTION, WRITE_SETPROPS, REQ_W, REQ_V, REQ_D, undefined,
+    "n.fills = [];", "n.opacity -= 0.1;", "n.x *= 2;", "n.x++;", "n['fills'] = [];", "for (const k in p) n[k] = p[k];",
+    "Object.assign(n, { x: 1 });", "n.strokeTopWeight = 1;", "n.dashPattern = [2, 2];",
+    "n.addComponentProperty('Label', 'TEXT', 'x');", "figma.variables.createVariable('a', c, 'COLOR');", "v.setValueForMode(m, 1);",
+    "const { setText } = bridge;\nawait setText('1:2', 'x');", "const b = bridge; b.shift('1:2', { dx: 1 });", "bridge.store.set('k', 1);",
+    "bridge.rollback('last');", "return await bridge.fromHtml('<p>x</p>', {});", "bridge.state.restyle(n);",
+    ...["replaceWithInstance", "setProps", "setText", "shift", "moveInto", "fitSection", "componentize", "setReaction", "openOverlay", "closeOverlay", "setPosition", "define", "snapshot", "checkpoint", "remove"].map(m => "await bridge." + m + "('1:2', {});")];
+  check("mayWrite: direct edits, bridge macros and doubtful scripts", writeMarks.every(c => srv.mayWrite(c) === true), writeMarks.filter(c => !srv.mayWrite(c)));
+  check("mayWrite: does not change what classifyScript calls a write", srv.classifyScript("const n = figma.getNodeById('1:2'); Object.assign(n, { x: 1 });") === "read");
+  const t0 = Date.now();
+  srv.mayWrite("const s = '" + "aZ9$".repeat(100000) + "[x]'; return s;");
+  check("mayWrite: a 400 KB literal stays fast", Date.now() - t0 < 1500, Date.now() - t0);
+
   const s1 = srv.suggestInspect(READ_SECTIONS);
   check("suggest: section walk -> both ids, outline depth from the nesting", JSON.stringify(s1) === JSON.stringify({ node_ids: ["157:140133", "161:24484"], depth: 2 }), s1);
   const s2 = srv.suggestInspect(READ_TABLE);

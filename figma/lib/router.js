@@ -12,7 +12,7 @@ const { listTargets, sendCommandToPlugin, proxyToMaster } = require("./dispatch"
 const { budgetOptions, similarHint } = require("./budget");
 const { collectImages, renderPluginResponse, captureOptions, buildErrorEnvelope, checkAgentSyntax, applyLineOffset, jsonResult, applyTokenBudget, budgetBytesFromTokens } = require("./result");
 const { buildInspectCode } = require("./inspect-code");
-const { SLOW_CALL_HINT, rewriteComponentize, fontLoadLint } = require("./classify");
+const { SLOW_CALL_HINT, rewriteComponentize, fontLoadLint, mayWrite } = require("./classify");
 const { OVERLAY_LINKED, linkedOverlay, unlinkCheckpoint, callFile, OVERLAY_HEADER_RE, OVERLAY_HEADER_DONE } = require("./overlay");
 const { macroGuard, readGuard, guardRefusal, resetReadStreak } = require("./guards");
 const { postWrite } = require("./post-write");
@@ -43,6 +43,7 @@ async function routeTool(name, args = {}) {
           const inspected = await sendCommandToPlugin({
             code: buildInspectCode({ ...guard.args, target: args.target }),
             description: "Inspect",
+            writes: false,
             target: args.target
           }, TIMEOUTS.normal);
           return renderPluginResponse(
@@ -58,6 +59,7 @@ async function routeTool(name, args = {}) {
         const response = await sendCommandToPlugin({
           code: withFontMemo(shieldParams(code)),
           description: desc,
+          writes: mayWrite(code),
           capture: capture,
           capture_node_ids: normalizedCaptureIds ? normalizedCaptureIds.split(",") : null,
           diff: false, // H5: see DIFF_OFF_NOTE
@@ -119,6 +121,7 @@ async function routeTool(name, args = {}) {
         const response = await sendCommandToPlugin({
           code: buildInspectCode(args),
           description: "Inspect",
+          writes: false,
           target: args.target
         }, TIMEOUTS.normal);
         // A read has nothing to roll back or lint — keep only what was read.
@@ -277,7 +280,7 @@ async function routeTool(name, args = {}) {
             characters: node.type === 'TEXT' ? String(node.characters || '').slice(0, 200) : undefined
           }));
         `;
-        const response = await sendCommandToPlugin({ code, description: "Get Selected Nodes", target: args.target }, TIMEOUTS.normal);
+        const response = await sendCommandToPlugin({ code, description: "Get Selected Nodes", writes: false, target: args.target }, TIMEOUTS.normal);
         return jsonResult(response.result, args);
       }
 
@@ -407,13 +410,13 @@ async function routeTool(name, args = {}) {
           card.x = freePos.x;
           card.y = freePos.y;
           figma.currentPage.selection = [card];
-          figma.viewport.scrollAndZoomIntoView([card]);
           return "Created UI Card with ID: " + card.id;
         `;
 
         const response = await sendCommandToPlugin({
           code,
           description: `Create card "${title}"`,
+          writes: true,
           capture: true,
           ...captureOptions(args)
         });

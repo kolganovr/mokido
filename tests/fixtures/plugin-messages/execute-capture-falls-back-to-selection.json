@@ -115,11 +115,7 @@
    }
   ],
   "currentPage": "0:1",
-  "viewport": [
-   [
-    "1:3"
-   ]
-  ],
+  "viewport": [],
   "notifies": [
    {
     "text": "AI Command Execution...",

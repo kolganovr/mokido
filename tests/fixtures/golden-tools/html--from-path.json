@@ -11,6 +11,7 @@
         "return await bridge.fromHtml(\"<!doctype html><html><head><style>body { margin: 0; font-family: Inter, sans-serif; }.card { display: flex; flex-direction: column; gap: 12px; padding: 24px; background: #ffffff; border-radius: 12px; }</style></head><body><div class=\\\"card\\\" data-name=\\\"Card\\\"><h1>Hello</h1><p>One screen, one call.</p></div></body></html>\", {});"
       ],
       "description": "HTML to Figma",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,
@@ -162,7 +163,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

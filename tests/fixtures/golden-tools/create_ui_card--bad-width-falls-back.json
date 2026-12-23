@@ -105,11 +105,11 @@
         "          card.x = freePos.x;",
         "          card.y = freePos.y;",
         "          figma.currentPage.selection = [card];",
-        "          figma.viewport.scrollAndZoomIntoView([card]);",
         "          return \"Created UI Card with ID: \" + card.id;",
         "        "
       ],
       "description": "Create card \"Figma AI Bridge\"",
+      "writes": true,
       "capture": true,
       "scale": 1,
       "max_px": 1024

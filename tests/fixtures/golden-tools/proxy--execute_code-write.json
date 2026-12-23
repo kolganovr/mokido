@@ -12,6 +12,7 @@
         "figma.getNodeById('1:2').opacity = 0.5;"
       ],
       "description": "via proxy",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,
@@ -163,7 +164,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

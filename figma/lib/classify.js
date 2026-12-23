@@ -110,6 +110,48 @@ function classifyScript(code, response) {
   return touchesNodes ? "read" : null;
 }
 
+// Writes CANVAS_WRITE_RE does not list: more bridge calls, Object.assign on a node, component
+// property / variable methods, rarer node properties, bracket access, aliased bridge or figma.
+// Separate on purpose: CANVAS_WRITE_RE also drives the read guard and the after-write re-read.
+const MORE_WRITE_PROPS = [
+  "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeCap", "strokeJoin", "strokeMiterLimit",
+  "dashPattern", "strokesIncludedInLayout", "cornerSmoothing", "layoutGrids", "gridStyleId", "guides", "arcData", "pointCount",
+  "innerRadius", "vectorPaths", "vectorNetwork", "handleMirroring", "booleanOperation", "exportSettings", "counterAxisAlignContent",
+  "paragraphSpacing", "paragraphIndent", "listSpacing", "leadingTrim", "textTruncation", "maxLines", "hyperlink", "autoRename",
+  "backgrounds", "overflowDirection", "numberOfFixedChildren", "annotations", "sectionContentsHidden", "devStatus", "isExposedInstance",
+  "componentPropertyReferences", "paints", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "connectorStart",
+  "connectorEnd", "flowStartingPoints", "overlayPositionType", "overlayBackground", "overlayBackgroundInteraction"
+];
+const EXTRA_WRITE_RE = new RegExp(
+  "bridge\\s*\\.\\s*(fromHtml|rollback|store\\s*\\.\\s*set)\\s*\\(|" +
+  "=\\s*(bridge|figma)\\s*(?:[;,\\n}]|$)|\\b(bridge|figma)\\s*\\[|bridge\\s*\\.\\s*state\\s*\\.\\s*\\w+\\s*\\(|" +
+  "\\bObject\\s*\\.\\s*assign\\s*\\((?!\\s*[{[])|" +
+  "\\.(add|edit|delete|create|rename|remove)[A-Z]\\w*\\s*\\(|" +
+  "\\.(" + MORE_WRITE_PROPS.join("|") + ")\\s*[-+*/]?=(?!=)|" +
+  "\\.(" + WRITE_PROPS.join("|") + ")\\s*([*/]=|\\+\\+|--)"
+);
+
+// node[key] = value; filling a map or array declared in the script itself is not a write.
+function computedWrite(code) {
+  const re = /(?<![\w$])([\w$]+)\s*\[[^\[\]\n]{1,80}\]\s*[-+*/]?=(?!=)/g;
+  const seen = new Set();
+  let m;
+  while ((m = re.exec(code))) {
+    if (seen.has(m[1])) continue;
+    seen.add(m[1]);
+    const local = new RegExp("(?:const|let|var|,)\\s+" + m[1].replace(/\$/g, "[$]") + "\\s*=\\s*(?:[{[]|new\\b|Array\\b|Object\\s*\\.\\s*create\\b)");
+    if (!local.test(code)) return true;
+  }
+  return false;
+}
+
+// The `writes` flag of an EXECUTE command: may this script change the document? The plugin closes
+// an undo step for it, so in doubt the answer is true.
+function mayWrite(code) {
+  if (typeof code !== "string") return true;
+  return EXTRA_WRITE_RE.test(code) || CANVAS_WRITE_RE.test(code) || requireMayWrite(code) || computedWrite(code);
+}
+
 // After a write the agent spends a turn re-reading what it changed (every T1
 // run in bench 15.10 ended with an inspect props/compare of the same ids).
 // Answer that read in the write's own reply: one outline line per node the
@@ -254,4 +296,4 @@ function fontLoadLint(code) {
   return typeof code === "string" && FONT_CALL_RE.test(code) && !TEXT_EDIT_RE.test(code) ? FONT_LOAD_NOTE : null;
 }
 
-module.exports = { fontLoadLint, FONT_LOAD_NOTE, SLOW_CALL_HINT, NODE_READ_RE, WHAT_YOU_GET, CAPS_NOTE, classifyScript, AFTER_WRITE_MAX_IDS, AFTER_WRITE_BYTES, AFTER_WRITE_DEEP_IDS, resultIds, suggestInspect, RUN_ANYWAY_RE, pageWideScan, PAGE_SCAN_NOTE, rewriteComponentize };
+module.exports = { fontLoadLint, FONT_LOAD_NOTE, SLOW_CALL_HINT, NODE_READ_RE, WHAT_YOU_GET, CAPS_NOTE, classifyScript, mayWrite, AFTER_WRITE_MAX_IDS, AFTER_WRITE_BYTES, AFTER_WRITE_DEEP_IDS, resultIds, suggestInspect, RUN_ANYWAY_RE, pageWideScan, PAGE_SCAN_NOTE, rewriteComponentize };

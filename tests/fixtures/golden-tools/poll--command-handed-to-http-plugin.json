@@ -3,6 +3,7 @@
     "id": "<cmd_id>",
     "code": "return 41 + 1;",
     "description": "polled",
+    "writes": false,
     "capture": false,
     "capture_node_ids": null,
     "diff": false,

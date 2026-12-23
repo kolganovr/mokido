@@ -111,11 +111,11 @@
         "          card.x = freePos.x;",
         "          card.y = freePos.y;",
         "          figma.currentPage.selection = [card];",
-        "          figma.viewport.scrollAndZoomIntoView([card]);",
         "          return \"Created UI Card with ID: \" + card.id;",
         "        "
       ],
       "description": "Create card \"C:\\Users\\x \"quoted\"\nline\"",
+      "writes": true,
       "capture": true,
       "scale": 2,
       "max_px": 400

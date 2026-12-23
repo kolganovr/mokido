@@ -129,6 +129,7 @@ async function onInsertComponentInstance(msg) {
 
   const actionLabel = `Insert Component "${component_name || component_id}"`;
   const cp = beginCheckpoint(actionLabel);
+  let undoCommitted = false;
   let runningToast = null;
   if (allowCanvasToast()) {
     try { runningToast = figma.notify(`Inserting component...`, { timeout: 15000 }); } catch (e) {}
@@ -304,9 +305,9 @@ async function onInsertComponentInstance(msg) {
 
     // 5. Focus & Selection
     figma.currentPage.selection = [instance];
-    if (autoZoomEnabled) {
-      figma.viewport.scrollAndZoomIntoView([instance]);
-    }
+    commitUndoStep();
+    undoCommitted = true;
+    zoomToNodes([instance.id]);
 
     // 6. Screenshot Capture
     let screenshot = null;
@@ -352,7 +353,8 @@ async function onInsertComponentInstance(msg) {
       startTime: startTime
     });
   } catch (err) {
-    cp.commit();
+    // A failure after the instance was created leaves it on the canvas.
+    if (cp.commit().created.length > 0 && !undoCommitted) commitUndoStep();
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}

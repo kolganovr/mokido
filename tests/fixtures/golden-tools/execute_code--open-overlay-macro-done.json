@@ -11,6 +11,7 @@
         "await bridge.openOverlay('21:2062', '21:2086', { position: 'BOTTOM_CENTER', dim: 0.4, closeOnOutside: true });"
       ],
       "description": "Execute JS Code",
+      "writes": true,
       "capture": false,
       "capture_node_ids": null,
       "diff": false,
@@ -162,7 +163,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect (after write)"
+      "description": "Inspect (after write)",
+      "writes": false
     }
   ],
   "reply": {

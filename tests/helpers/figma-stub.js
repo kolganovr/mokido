@@ -28,6 +28,7 @@ function createFigmaStub(opts = {}) {
     notifies: [],      // { text, opts }
     cancels: 0,        // runningToast.cancel() calls
     viewport: [],      // ids passed to scrollAndZoomIntoView, one array per call
+    undoCommits: [],   // per figma.commitUndo(): how many RESULTs were posted before it (not in effects(), asserted directly)
     resizes: [],       // figma.ui.resize(w, h)
     fontLoads: [],     // "Family/Style" per loadFontAsync call
     exports: [],       // { id, settings } per node.exportAsync
@@ -49,6 +50,7 @@ function createFigmaStub(opts = {}) {
     failVariables: false,
     failExports: null,     // message: every exportAsync rejects with it
     failModeSet: null,     // message: setExplicitVariableModeForCollection throws
+    failUndo: false,       // figma.commitUndo throws
     notifyThrows: false,   // true, or (text) => boolean
   };
 
@@ -252,7 +254,18 @@ function createFigmaStub(opts = {}) {
       return { cancel() { state.cancels++; } };
     },
     viewport: {
-      scrollAndZoomIntoView(nodes) { state.viewport.push(nodes.map(safeId)); }
+      scrollAndZoomIntoView(nodes) {
+        for (const n of nodes) {
+          let p = n;
+          while (p && p.type !== "PAGE") p = p.parent;
+          if (n.removed || p !== figma.currentPage) throw new Error("stub: node is not on the current page");
+        }
+        state.viewport.push(nodes.map(safeId));
+      }
+    },
+    commitUndo() {
+      state.undoCommits.push(state.posted.filter(m => m.type === "RESULT").length);
+      if (hooks.failUndo) throw new Error("stub: commitUndo failed");
     },
     clientStorage: {
       async getAsync(k) {

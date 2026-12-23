@@ -156,7 +156,8 @@
         "if (a.check) out.check = bridge.check(a.check);",
         "return out;"
       ],
-      "description": "Inspect"
+      "description": "Inspect",
+      "writes": false
     }
   ],
   "reply": {
