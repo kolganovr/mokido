@@ -313,7 +313,7 @@
     .CompactBar .IconButton svg.i, .CompactSquare .IconButton svg.i { color: var(--mk-text-muted); }
 
     .Toast {
-      position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%); z-index: 20; pointer-events: none;
+      position: fixed; left: 50%; bottom: 36px; width: max-content; max-width: calc(100vw - 16px); transform: translateX(-50%); z-index: 20; pointer-events: none;
       padding: 4px 10px; border-radius: var(--mk-radius-pill); background: var(--mk-text); color: var(--mk-bg);
       font: var(--mk-text-body-12-medium); opacity: 0; transition: opacity 0.15s;
     }
@@ -441,7 +441,11 @@
       var DEFAULT_LIMITS = { escalateMs: 45000, stalledAfterMs: 120000 };
       // U-17: reconnect backoff 1.5 -> 3 -> 6 -> 10 s (ceiling)
       var BACKOFF_MS = [1500, 3000, 6000, 10000];
-      var WORK_STATES = ['stalled', 'long_job', 'queued', 'capturing', 'working'];
+      var WORK_STATES = ['stalled', 'long_job', 'queued', 'capturing', 'working', 'stopping'];
+      // Commands the sandbox refuses while paused (PAUSABLE_TYPES in code.js): the ones that can change the file.
+      var PAUSABLE = { EXECUTE: 1, INSERT_COMPONENT_INSTANCE: 1, INSERT_SVG: 1, SET_VARIABLES_MODE: 1 };
+      // No commands for this long = the agent is done; shorter gaps are pauses between quick commands.
+      var WORK_QUIET_MS = 2500;
 
       function backoff(attempts) {
         return BACKOFF_MS[Math.min(Math.max(attempts, 1), BACKOFF_MS.length) - 1];
@@ -474,6 +478,11 @@
       }
       function quietMs(a, now) { return now - Math.max(a.startedAt, a.lastProgressAt || 0); }
 
+      // Pause only blocks new commands: whatever the sandbox already accepted runs to its end.
+      function stillWriting(m) {
+        return activeList(m).filter(function (a) { return PAUSABLE[a.kind] && !a.blocked; });
+      }
+
       // Which open target is this plugin? By clientId (CLIENT_ACK); an older server
       // without CLIENT_ACK falls back to a unique fileName match.
       function myTarget(m) {
@@ -490,8 +499,12 @@
           if (m.attempts >= 3 && m.httpStatus !== 'ok') return 'offline';
           return 'connecting';
         }
-        if (m.paused) return 'paused';
         var list = activeList(m), lim = limitsOf(m);
+        if (m.paused) {
+          var writing = stillWriting(m);
+          if (!writing.length) return 'paused';
+          return writing.some(function (a) { return quietMs(a, now) > lim.stalledAfterMs; }) ? 'stalled' : 'stopping';
+        }
         if (list.length) {
           if (list.some(function (a) { return quietMs(a, now) > lim.stalledAfterMs; })) return 'stalled';
           if (list.some(function (a) { return now - a.startedAt > lim.escalateMs; })) return 'long_job';
@@ -507,7 +520,7 @@
 
       var MOOD = {
         connecting: 'looking', ready: 'calm', working: 'busy', queued: 'busy', long_job: 'busy',
-        capturing: 'camera', stalled: 'sad', paused: 'calm', last_failed: 'sad', offline: 'asleep',
+        capturing: 'camera', stopping: 'busy', stalled: 'sad', paused: 'calm', last_failed: 'sad', offline: 'asleep',
         token_mismatch: 'looking', other_target: 'looking'
       };
 
@@ -517,12 +530,12 @@
           updateNeeded: 'Update needed',
           badge: {
             connecting: 'Connecting', ready: 'Ready', working: 'Working', capturing: 'Screenshot', queued: 'Working · +{k}',
-            long_job: 'Long task · {n} s', stalled: 'Stuck · {n} s', paused: 'Paused', last_failed: 'Failed',
+            long_job: 'Long task · {n} s', stalled: 'Stuck · {n} s', stopping: 'Stopping', paused: 'Paused', last_failed: 'Failed',
             offline: 'Offline', token_mismatch: 'Token mismatch', other_target: 'Other file'
           },
           title: {
             token_mismatch: "Can't connect: token mismatch", offline: "Mokido server isn't running", connecting: 'Connecting...',
-            paused: 'Paused', stalled: 'Looks stuck', long_job: 'Still working (long task)', queued: 'Working · {k} more queued',
+            paused: 'Paused', stopping: 'Stopping...', stalled: 'Looks stuck', long_job: 'Still working (long task)', queued: 'Working · {k} more queued',
             capturing: 'Taking a screenshot', working: 'Working', other_target: 'Your agent is working in another file',
             last_failed: 'Last action failed', ready: 'Connected to your agent'
           },
@@ -532,7 +545,8 @@
             offline: 'Start your AI agent (it launches the server), or run npx mokido --doctor.',
             connecting: 'Looking for the Mokido server at {host}',
             paused: "Your agent can read the file but can't change it. Resume to let it work.",
-            stalled: 'No progress for {n} s. Your agent will stop and ask you. If Figma is frozen, close and reopen the plugin.',
+            stopping: 'Your agent will stop after the current action.', stoppingMany: 'Your agent will stop after {k} running actions.',
+            stalled: 'No progress for {n} s. Reopening the plugin clears undo steps.',
             long_job: '{desc} · {n} s. Your agent checks back on it - no need to wait here.',
             queued: '{desc}. Figma runs one plugin task at a time.',
             other_target: 'Open files: {files}. Click into this file to make it the target.',
@@ -540,7 +554,7 @@
           },
           step: 'Step {n} of {m}',
           retry: 'Retrying in {n} s · attempt {k}',
-          traceDone: 'Done: {desc} · {ago}', traceFailed: 'Failed: {desc} · {ago}',
+          traceDone: 'Done: {desc} · {ago}', traceFailed: 'Failed: {desc} · {ago}', traceUndone: 'Undone: {desc} · {ago}',
           agoNow: 'just now', agoMin: '{n} min ago', agoH: '{n} h ago',
           versionTitle: "Plugin v{p} and server v{s} don't match",
           versionBody: 'Run npx mokido@latest --update, then reopen the plugin.',
@@ -548,8 +562,8 @@
             retry: 'Retry now', copyCommand: 'Copy command', copyError: 'Copy error', copyDetails: 'Copy details',
             dismiss: 'Dismiss', pause: 'Pause', resume: 'Resume', undo: 'Undo · {n} left'
           },
-          tip: { settings: 'Settings', minimize: 'Minimize', back: 'Back', expand: 'Expand' },
-          toastCopied: 'Copied',
+          tip: { settings: 'Settings', minimize: 'Minimize', back: 'Back', expand: 'Expand', undo: 'Undo "{desc}". Edits Mokido did not track will stay.' },
+          toastCopied: 'Copied', toastUndone: 'Undone. Some edits may stay', toastUndoFailed: "Couldn't undo",
           settings: {
             'settings.title': 'Settings', 'settings.connection': 'Connection', 'settings.advanced': 'Advanced', 'settings.server': 'Server address',
             'settings.server.error': 'Use http://host:port', 'settings.test': 'Test connection',
@@ -574,12 +588,12 @@
           updateNeeded: 'Нужно обновить',
           badge: {
             connecting: 'Подключение', ready: 'Готов', working: 'Работает', capturing: 'Снимок', queued: 'Работает · +{k}',
-            long_job: 'Долгая задача · {n} с', stalled: 'Завис · {n} с', paused: 'Пауза', last_failed: 'Ошибка',
+            long_job: 'Долгая задача · {n} с', stalled: 'Завис · {n} с', stopping: 'Остановка', paused: 'Пауза', last_failed: 'Ошибка',
             offline: 'Нет связи', token_mismatch: 'Токен не совпал', other_target: 'Другой файл'
           },
           title: {
             token_mismatch: 'Не подключиться: токен не совпадает', offline: 'Сервер Mokido не запущен', connecting: 'Подключаюсь...',
-            paused: 'Пауза', stalled: 'Похоже, завис', long_job: 'Всё ещё работаю (долгая задача)', queued: 'Работаю · ещё {k} в очереди',
+            paused: 'Пауза', stopping: 'Останавливаю...', stalled: 'Похоже, завис', long_job: 'Всё ещё работаю (долгая задача)', queued: 'Работаю · ещё {k} в очереди',
             capturing: 'Делаю снимок', working: 'Работаю', other_target: 'Агент работает в другом файле',
             last_failed: 'Последнее действие не удалось', ready: 'Агент подключён'
           },
@@ -589,7 +603,8 @@
             offline: 'Запустите своего ИИ-агента (он поднимает сервер) или выполните npx mokido --doctor.',
             connecting: 'Ищу сервер Mokido на {host}',
             paused: 'Агент может читать файл, но не может его менять. Нажмите Продолжить, чтобы он работал дальше.',
-            stalled: 'Нет прогресса {n} с. Агент сам остановится и спросит вас. Если Figma зависла, закройте и снова откройте плагин.',
+            stopping: 'Агент остановится после текущего действия.', stoppingMany: 'Агент остановится, когда закончит действия: {k}.',
+            stalled: 'Нет прогресса {n} с. Перезапуск плагина сотрёт шаги отмены.',
             long_job: '{desc} · {n} с. Агент сам проверит результат, ждать здесь не нужно.',
             queued: '{desc}. Figma выполняет задачи плагина по одной.',
             other_target: 'Открыты: {files}. Щёлкните в этом файле, чтобы агент работал в нём.',
@@ -597,7 +612,7 @@
           },
           step: 'Шаг {n} из {m}',
           retry: 'Повтор через {n} с · попытка {k}',
-          traceDone: 'Готово: {desc} · {ago}', traceFailed: 'Ошибка: {desc} · {ago}',
+          traceDone: 'Готово: {desc} · {ago}', traceFailed: 'Ошибка: {desc} · {ago}', traceUndone: 'Отменено: {desc} · {ago}',
           agoNow: 'только что', agoMin: '{n} мин назад', agoH: '{n} ч назад',
           versionTitle: 'Плагин v{p} и сервер v{s} разных версий',
           versionBody: 'Выполните npx mokido@latest --update и откройте плагин заново.',
@@ -605,8 +620,8 @@
             retry: 'Повторить', copyCommand: 'Копировать команду', copyError: 'Копировать ошибку', copyDetails: 'Копировать детали',
             dismiss: 'Скрыть', pause: 'Пауза', resume: 'Продолжить', undo: 'Отменить · осталось {n}'
           },
-          tip: { settings: 'Настройки', minimize: 'Свернуть', back: 'Назад', expand: 'Развернуть' },
-          toastCopied: 'Скопировано',
+          tip: { settings: 'Настройки', minimize: 'Свернуть', back: 'Назад', expand: 'Развернуть', undo: 'Отменить "{desc}". Правки, которые Mokido не записал, останутся.' },
+          toastCopied: 'Скопировано', toastUndone: 'Отменено. Часть правок могла остаться', toastUndoFailed: 'Не удалось отменить',
           settings: {
             'settings.title': 'Настройки', 'settings.connection': 'Подключение', 'settings.advanced': 'Дополнительно', 'settings.server': 'Адрес сервера',
             'settings.server.error': 'Формат: http://host:port', 'settings.test': 'Проверить связь',
@@ -648,7 +663,7 @@
       }
 
       // Everything the screen shows for one model at one moment. `opts`: lang,
-      // hasToken, pluginVersion, serverUrl, pillOpen, versionDismissed, undoLeft.
+      // hasToken, pluginVersion, serverUrl, pillOpen, versionDismissed, undoLeft, undoDesc.
       function viewModel(m, now, opts) {
         opts = opts || {};
         var lang = opts.lang === 'ru' ? 'ru' : 'en', t = texts(lang);
@@ -662,8 +677,16 @@
           context: m.ws === 'open' && m.doc && m.doc.fileName
             ? (m.doc.pageName ? m.doc.pageName + ' · ' : '') + m.doc.fileName : (m.ws === 'open' ? '' : t.notConnected),
           title: t.title[state], body: '', bodyLines: 3, extra: '', code: '', progress: null,
-          buttons: [], footer: '', footerNodeId: null, badge: '', pill: null, resume: state === 'paused'
+          buttons: [], footer: '', footerNodeId: null, badge: '', pill: null, resume: !!m.paused && m.ws === 'open'
         };
+        var pauseButton = { action: 'pause', label: t.action.pause, icon: 'pause', variant: 'secondary' };
+        var resumeButton = { action: 'resume', label: t.action.resume, icon: 'play', variant: 'primary' };
+        // Rollback knows created layers and tracked edits only, so the tooltip never promises a full revert.
+        var undoButton = opts.undoLeft > 0 ? {
+          action: 'undo', label: fill(t.action.undo, { n: opts.undoLeft }), icon: 'undo', variant: 'ghost',
+          tip: opts.undoDesc ? fill(t.tip.undo, { desc: opts.undoDesc }) : ''
+        } : null;
+        function withUndo(buttons) { return undoButton ? buttons.concat([undoButton]) : buttons; }
         var n;
         switch (state) {
           case 'token_mismatch':
@@ -683,13 +706,23 @@
             break;
           case 'paused':
             vm.body = t.body.paused;
-            vm.buttons = [{ action: 'resume', label: t.action.resume, icon: 'play', variant: 'primary' }];
+            vm.buttons = withUndo([resumeButton]);
+            break;
+          case 'stopping':
+            // No Undo here: it would revert the previous action, not the one being stopped.
+            var writing = stillWriting(m);
+            vm.body = writing.length > 1 ? fill(t.body.stoppingMany, { k: writing.length }) : t.body.stopping;
+            vm.bodyLines = 2;
+            vm.extra = stepLine(writing[0], lang) || writing[0].desc;
+            vm.progress = writing[0].of ? { value: Math.min(1, writing[0].step / writing[0].of) } : { indeterminate: true };
+            vm.buttons = [resumeButton];
             break;
           case 'stalled':
             n = Math.round(Math.max.apply(null, list.map(function (a) { return quietMs(a, now); })) / 1000);
             vm.body = fill(t.body.stalled, { n: n });
             vm.badge = fill(t.badge.stalled, { n: n });
             vm.buttons = [{ action: 'copyDetails', label: t.action.copyDetails, icon: 'copy', variant: 'secondary' }];
+            if (m.paused) vm.buttons.unshift(resumeButton);
             break;
           case 'long_job':
             n = Math.round((now - oldest.startedAt) / 1000);
@@ -718,26 +751,27 @@
             vm.code = r.code || '';
             vm.buttons = [
               { action: 'copyError', label: t.action.copyError, icon: 'copy', variant: 'secondary' },
-              { action: 'dismiss', label: t.action.dismiss, icon: 'x', variant: 'ghost' }
+              { action: 'dismiss', label: t.action.dismiss, icon: 'x', variant: 'ghost', iconOnly: !!undoButton }
             ];
+            if (undoButton) vm.buttons.unshift(undoButton);
             break;
           default:
             vm.body = t.body.ready;
+            vm.buttons = withUndo([pauseButton]);
         }
         if (state === 'working' || state === 'queued' || state === 'long_job' || state === 'capturing') {
           vm.bodyLines = 2;
           if (state !== 'capturing') {
             vm.extra = stepLine(oldest, lang);
             vm.progress = oldest.of ? { value: Math.min(1, oldest.step / oldest.of) } : { indeterminate: true };
-            vm.buttons = [{ action: 'pause', label: t.action.pause, icon: 'pause', variant: 'secondary' }];
-            if (opts.undoLeft > 0) vm.buttons.push({ action: 'undo', label: fill(t.action.undo, { n: opts.undoLeft }), icon: 'undo', variant: 'ghost' });
+            vm.buttons = withUndo([pauseButton]);
           }
         }
         if (!vm.badge) vm.badge = t.badge[state];
 
         // Trace line: last finished action, only while connected (offline uses the footer for retries).
         if (state !== 'offline' && m.ws === 'open' && m.lastDone) {
-          vm.footer = fill(m.lastDone.ok ? t.traceDone : t.traceFailed, { desc: m.lastDone.desc, ago: ago(now - m.lastDone.at, lang) });
+          vm.footer = fill(m.lastDone.undone ? t.traceUndone : m.lastDone.ok ? t.traceDone : t.traceFailed, { desc: m.lastDone.desc, ago: ago(now - m.lastDone.at, lang) });
           vm.footerNodeId = m.lastDone.nodeId || null;
         }
 
@@ -766,6 +800,27 @@
       }
       function isWork(state) { return WORK_STATES.indexOf(state) >= 0; }
 
+      // One stretch of work, gaps between quick commands included. Mutates s = {on, quietAt} and returns
+      // 'start', 'quiet' (a gap began), 'end' (the gap lasted WORK_QUIET_MS) or null.
+      function workSession(s, now, working, pending) {
+        if (!s.on) {
+          if (!working) return null;
+          s.on = true; s.quietAt = 0;
+          return 'start';
+        }
+        if (working || pending) { s.quietAt = 0; return null; }
+        if (!s.quietAt) { s.quietAt = now; return 'quiet'; }
+        if (now - s.quietAt < WORK_QUIET_MS) return null;
+        s.on = false; s.quietAt = 0;
+        return 'end';
+      }
+
+      // What the last undoable checkpoint is and how many there are (figma_rollback "last" takes the same one).
+      function undoState(checkpoints) {
+        var open = (Array.isArray(checkpoints) ? checkpoints : []).filter(function (c) { return c.committed && !c.rolledBack; });
+        return { left: open.length, desc: open.length ? open[open.length - 1].label || '' : '' };
+      }
+
       // ADR-002 p.7: results that reached neither the socket nor POST /result wait here
       // (last 5, images stripped so memory stays flat) and go out on the next onopen.
       var UNSENT_MAX = 5;
@@ -791,6 +846,7 @@
 
       return {
         deriveState: deriveState, viewModel: viewModel, autoExpand: autoExpand, isWork: isWork,
+        workSession: workSession, undoState: undoState, PAUSABLE: PAUSABLE, WORK_QUIET_MS: WORK_QUIET_MS,
         backoff: backoff, hostPort: hostPort, validServerUrl: validServerUrl, versionMismatch: versionMismatch,
         ago: ago, fill: fill, texts: texts, DEFAULT_LIMITS: DEFAULT_LIMITS,
         stripImages: stripImages, unsentAdd: unsentAdd, unsentTake: unsentTake, UNSENT_MAX: UNSENT_MAX
@@ -1269,8 +1325,9 @@ function htmlWalk(doc, opts) {
     const ui = {
       view: 'full',                 // 'full' | 'compact'
       settingsOpen: false, pillOpen: false, versionDismissed: false,
-      undoLeft: 0, pingMs: null, pingFail: false,
-      prevState: null, expandedOnce: {}, collapsedIn: null
+      undoLeft: 0, undoDesc: '', undoBusy: false, pingMs: null, pingFail: false,
+      prevState: null, expandedOnce: {}, collapsedIn: null,
+      session: { on: false, quietAt: 0 }, autoCollapsed: false, dragging: false
     };
 
     const SETTINGS_DEFAULTS = {
@@ -1297,7 +1354,7 @@ function htmlWalk(doc, opts) {
     function viewOpts() {
       return {
         lang: settings.language, hasToken: !!BRIDGE_TOKEN, pluginVersion: PLUGIN_VERSION, serverUrl: SERVER_URL,
-        pillOpen: ui.pillOpen, versionDismissed: ui.versionDismissed, undoLeft: ui.undoLeft
+        pillOpen: ui.pillOpen, versionDismissed: ui.versionDismissed, undoLeft: ui.undoLeft, undoDesc: ui.undoDesc
       };
     }
 
@@ -1319,8 +1376,8 @@ function htmlWalk(doc, opts) {
       if (row.dataset.key !== key) {
         row.dataset.key = key;
         row.innerHTML = vm.buttons.map(b =>
-          `<button class="Button ${b.variant}" data-action="${b.action}" title="${escapeHtml(b.label)}">` +
-          `${b.icon && (b.variant !== 'ghost' || b.action === 'undo' || b.action === 'copyDoctor') ? icon(b.icon) : ''}` +
+          `<button class="Button ${b.variant}${b.iconOnly ? ' icon-only' : ''}" data-action="${b.action}" title="${escapeHtml(b.tip || b.label)}" aria-label="${escapeHtml(b.label)}">` +
+          `${b.icon && (b.iconOnly || b.variant !== 'ghost' || b.action === 'undo' || b.action === 'copyDoctor') ? icon(b.icon) : ''}` +
           `<span class="Label">${escapeHtml(b.label)}</span></button>`).join('');
       }
       row.hidden = vm.buttons.length === 0;
@@ -1383,12 +1440,26 @@ function htmlWalk(doc, opts) {
       el.textContent = best;
     }
 
+    // Names of the icon buttons and switches: they have no text of their own.
+    function nameControls() {
+      const t = MK.texts(settings.language);
+      const chrome = { 'btn-settings': 'settings', 'btn-minimize': 'minimize', 'square-expand': 'expand', 'bar-expand': 'expand', 'btn-back': 'back' };
+      for (const id of Object.keys(chrome)) {
+        $(id).title = t.tip[chrome[id]];
+        $(id).setAttribute('aria-label', t.tip[chrome[id]]);
+      }
+      document.querySelectorAll('#view-settings .Toggle').forEach(tg =>
+        tg.setAttribute('aria-label', t.settings['settings.' + tg.dataset.setting]));
+    }
+
     let lastVm = null;
     function render() {
       const now = Date.now();
       const vm = MK.viewModel(model, now, viewOpts());
       lastVm = vm;
       onStateChange(vm.state);
+      followWork(vm.state, now);
+      nameControls();
 
       const showFull = ui.view === 'full';
       $('view-full').hidden = !showFull || ui.settingsOpen;
@@ -1451,10 +1522,23 @@ function htmlWalk(doc, opts) {
           ui.expandedOnce[state] = true;
           setView('full');
         }
-      } else if (settings.autoCollapse && !ui.settingsOpen && MK.isWork(state) && !MK.isWork(prev)) {
-        setView('compact');
       }
       if (state !== 'last_failed' && state !== 'offline' && prev === 'offline') ui.expandedOnce.offline = false;
+    }
+
+    // Auto-collapse: at most one shrink per stretch of work, and the full view comes back only if
+    // nothing else (the user, a problem that needs attention) has changed the view since.
+    function followWork(state, now) {
+      if (ui.dragging) return;
+      const step = MK.workSession(ui.session, now, MK.isWork(state), model.active.size > 0);
+      if (step === 'start' && settings.autoCollapse && ui.view === 'full' && !ui.settingsOpen) {
+        setView('compact');
+        ui.autoCollapsed = true;
+      } else if (step === 'quiet') {
+        setTimeout(render, MK.WORK_QUIET_MS + 20);
+      } else if (step === 'end' && ui.autoCollapsed) {
+        setView('full');
+      }
     }
 
     // ==========================================
@@ -1480,6 +1564,7 @@ function htmlWalk(doc, opts) {
     }
     function setView(view, manual) {
       if (manual && view === 'compact') ui.collapsedIn = ui.prevState;
+      ui.autoCollapsed = false;
       ui.view = view;
       if (view === 'compact') ui.settingsOpen = false;
       applyWindowSize();
@@ -1490,6 +1575,7 @@ function htmlWalk(doc, opts) {
       const grip = $('grip');
       let start = null, raf = 0, size = null;
       grip.addEventListener('pointerdown', (e) => {
+        ui.dragging = true;
         start = { x: e.screenX, y: e.screenY, w: window.innerWidth, h: window.innerHeight };
         grip.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -1510,6 +1596,7 @@ function htmlWalk(doc, opts) {
       const end = () => {
         if (!start) return;
         start = null;
+        ui.dragging = false;
         if (!size) return;
         if (ui.settingsOpen) { size = null; return; } // a drag in Settings must not overwrite the main window size
         if (ui.view === 'full') settings.windowSize = size; else settings.squareSize = size;
@@ -1564,6 +1651,8 @@ function htmlWalk(doc, opts) {
       toPlugin({ type: 'LIST_CHECKPOINTS', id: 'ui_list_' + Date.now() });
     }
     function undo() {
+      if (ui.undoBusy) return; // a double click must not revert two actions
+      ui.undoBusy = true;
       toPlugin({ type: 'ROLLBACK', id: 'ui_undo_' + Date.now(), checkpoint_id: 'last', startTime: performance.now() });
     }
 
@@ -1696,7 +1785,6 @@ function htmlWalk(doc, opts) {
         for (const b of seg.children) b.setAttribute('aria-pressed', String(settings[seg.dataset.setting] === b.dataset.value));
       });
       document.querySelectorAll('#view-settings .Toggle').forEach(tg => tg.setAttribute('aria-checked', String(!!settings[tg.dataset.setting])));
-      $('btn-back').title = t.tip.back;
     }
 
     $('set-server').addEventListener('change', (e) => {
@@ -1895,10 +1983,10 @@ function htmlWalk(doc, opts) {
       }
       if (!data.id) return;
 
-      const isCapture = data.capture === true || data.type === 'SCREENSHOT';
       const msgType = data.type || (data.code ? 'EXECUTE' : 'UNKNOWN');
+      const isCapture = msgType === 'SCREENSHOT'; // EXECUTE with capture: true is a write first
       model.active.set(data.id, {
-        desc: data.description || msgType, kind: msgType, isCapture,
+        desc: data.description || msgType, kind: msgType, isCapture, blocked: model.paused && !!MK.PAUSABLE[msgType],
         startedAt: Date.now(), lastProgressAt: 0, step: 0, of: 0, note: ''
       });
       render();
@@ -1958,10 +2046,18 @@ function htmlWalk(doc, opts) {
     function handleLocalResult(msg) {
       const id = String(msg.id);
       if (id.startsWith('ui_list_')) {
-        const list = msg.success && Array.isArray(msg.result) ? msg.result : [];
-        ui.undoLeft = list.filter(c => c.committed && !c.rolledBack).length;
+        const left = MK.undoState(msg.success ? msg.result : []);
+        ui.undoLeft = left.left;
+        ui.undoDesc = left.desc;
       } else if (id.startsWith('ui_undo_')) {
-        if (!msg.success) {
+        ui.undoBusy = false;
+        const t = MK.texts(settings.language);
+        toast(msg.success ? t.toastUndone : t.toastUndoFailed);
+        if (msg.success) {
+          ui.undoLeft = Math.max(0, ui.undoLeft - 1);
+          model.failDismissed = true;
+          model.lastDone = { desc: (msg.result && msg.result.label) || '', ok: true, undone: true, at: Date.now(), nodeId: null };
+        } else {
           model.lastResult = { success: false, description: 'Undo', error: msg.error, code: msg.code || '' };
           model.failDismissed = false;
         }
@@ -2054,18 +2150,19 @@ function htmlWalk(doc, opts) {
         if (String(msg.id || '').startsWith('ui_')) { handleLocalResult(msg); return; }
         model.active.delete(msg.id);
         const desc = msg.description || 'Command';
-        if (msg.code === 'EXECUTION_PAUSED' && model.paused) {
+        if (msg.code === 'EXECUTION_PAUSED') {
           // Blocked while paused: the agent is told; not a failure card.
         } else if (msg.success) {
           model.failDismissed = true;
           model.lastDone = { desc, ok: true, at: Date.now(), nodeId: msg.targetId || null };
-          if (msg.checkpointId) listCheckpoints();
         } else {
           model.lastResult = { success: false, description: desc, error: msg.error || '', code: msg.code || '', id: msg.id };
           model.failDismissed = false;
           model.lastDone = { desc, ok: false, at: Date.now(), nodeId: null };
         }
         if (msg.success) model.lastResult = { success: true, description: desc, id: msg.id };
+        // A failed script keeps its partial edits, and the agent can roll back by itself: always ask, don't guess.
+        listCheckpoints();
         render();
         await returnResult(msg);
       }
