@@ -179,6 +179,57 @@ async function main() {
     fs.rmSync(home, { recursive: true, force: true });
   }
 
+  console.log("\n== empty, BOM and symlinked configs ==");
+  {
+    const other = { command: "x" };
+    const run = (prepare) => {
+      const home = mkTempDir("figma-mcp-home-");
+      const file = path.join(home, ".cursor", "mcp.json");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const real = prepare(file, home) || file;
+      installOrUpdate({ token: "", isUpdate: true, home, appdata: path.join(home, "AppData", "Roaming") });
+      return { home, file, real };
+    };
+    const servers = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf-8")).mcpServers; } catch (e) { return {}; } };
+    const done = (r) => fs.rmSync(r.home, { recursive: true, force: true });
+
+    let r = run((file) => { fs.writeFileSync(file, "\r\n"); fs.writeFileSync(`${file}.bak`, "earlier backup"); });
+    check("an empty config gets the server", !!servers(r.file).mokido);
+    check("an empty config does not replace an earlier backup", fs.readFileSync(`${r.file}.bak`, "utf-8") === "earlier backup");
+    done(r);
+
+    const bom = "\ufeff" + JSON.stringify({ mcpServers: { other } });
+    r = run((file) => fs.writeFileSync(file, bom));
+    check("a config with a byte order mark gets the server, others stay", !!servers(r.file).mokido && servers(r.file).other?.command === "x");
+    check("its backup is the original", fs.existsSync(`${r.file}.bak`) && fs.readFileSync(`${r.file}.bak`, "utf-8") === bom);
+    done(r);
+
+    let canLink = true;
+    r = run((file, home) => {
+      const real = path.join(home, "dotfiles-mcp.json");
+      fs.writeFileSync(real, JSON.stringify({ mcpServers: { other } }));
+      try { fs.symlinkSync(real, file, "file"); } catch (e) { canLink = false; }
+      return real;
+    });
+    if (canLink) {
+      check("a symlinked config stays a symlink", fs.lstatSync(r.file).isSymbolicLink());
+      check("the server is written behind the link", !!servers(r.real).mokido && servers(r.real).other?.command === "x");
+    } else console.log("  skip symlinks: this Windows account may not create them");
+    done(r);
+
+    if (canLink) {
+      r = run((file, home) => { fs.symlinkSync(path.join(home, "dotfiles", "mcp.json"), file, "file"); return path.join(home, "dotfiles", "mcp.json"); });
+      check("a link to a file that is not there yet creates that file", fs.lstatSync(r.file).isSymbolicLink() && !!servers(r.real).mokido);
+      done(r);
+    }
+
+    if (process.platform !== "win32") {
+      r = run((file) => { fs.writeFileSync(file, "{}"); fs.chmodSync(file, 0o600); });
+      check("a private config stays private, its backup too", [r.file, `${r.file}.bak`].every((f) => (fs.statSync(f).mode & 0o777) === 0o600));
+      done(r);
+    }
+  }
+
   console.log("\n== copyTreeClean removes files no longer in the source ==");
   {
     const src = mkTempDir("figma-mcp-src-");
@@ -416,6 +467,276 @@ async function main() {
     fs.appendFileSync(path.join(tmp, "lib", "config.js"), "\n// changed\n");
     check("codeHash: one changed byte changes it", computeCodeHash(tmp) !== h1);
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  console.log("\n== command line: --help and unknown arguments write nothing ==");
+  {
+    const { spawnSync } = require("child_process");
+    const cli = (...argv) => {
+      const home = mkTempDir("figma-mcp-cli-");
+      const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"), XDG_CONFIG_HOME: path.join(home, ".config") });
+      const r = spawnSync(process.execPath, [installerPath, ...argv], { encoding: "utf8", env, timeout: 30000 });
+      const left = fs.readdirSync(home);
+      fs.rmSync(home, { recursive: true, force: true });
+      return { code: r.status, out: r.stdout, err: r.stderr, left };
+    };
+    for (const flag of ["--help", "-h"]) {
+      const r = cli(flag);
+      check(flag + " prints the usage, exits 0, writes nothing", r.code === 0 && /--update/.test(r.out) && /--doctor/.test(r.out) && r.left.length === 0, r);
+    }
+    for (const argv of [["--dry-run"], ["--updte"], ["update"], ["--update", "--force"], ["--doctor", "--fix"], ["--token"], ["--token", "--update"]]) {
+      const r = cli(...argv);
+      const named = argv[0] === "--token" ? "--token" : argv[argv.length - 1];
+      check("\"" + argv.join(" ") + "\" names the argument, prints the usage, exits 2, writes nothing", r.code === 2 && r.err.includes(named) && /Usage/.test(r.err) && r.left.length === 0, r);
+    }
+    const both = cli("--update", "--help");
+    check("--help wins over --update", both.code === 0 && both.left.length === 0, both);
+    const parsed = installer.parseArgs(["--token=abc", "--update"]);
+    check("known flags are parsed as before", parsed.token === "abc" && parsed.update && !parsed.doctor && !parsed.help && parsed.errors.length === 0 && installer.parseArgs(["--token", "abc"]).token === "abc", parsed);
+  }
+
+  console.log("\n== started through a link, as npm does on macOS and Linux (T-192) ==");
+  {
+    const { spawnSync } = require("child_process");
+    const root = path.dirname(installerPath);
+    const linkDir = mkTempDir("figma-mcp-link-");
+    // A file symlink needs extra rights on Windows, a junction to the folder does not.
+    let viaLink;
+    if (process.platform === "win32") {
+      fs.symlinkSync(root, path.join(linkDir, "pkg"), "junction");
+      viaLink = path.join(linkDir, "pkg", "install.mjs");
+    } else {
+      viaLink = path.join(linkDir, "mokido");
+      fs.symlinkSync(installerPath, viaLink);
+    }
+    const run = (script, home, ...argv) => {
+      const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"), XDG_CONFIG_HOME: path.join(home, ".config") });
+      const r = spawnSync(process.execPath, [script, ...argv], { encoding: "utf8", env, timeout: 60000 });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    };
+    const files = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();
+    const homes = [mkTempDir("figma-mcp-direct-"), mkTempDir("figma-mcp-linked-")];
+    const direct = run(installerPath, homes[0]);
+    const linked = run(viaLink, homes[1]);
+    check("a link installs: exit 0 and the same files as a direct run", linked.code === 0 && files(homes[1]).length > 10 && files(homes[1]).join() === files(homes[0]).join(), linked);
+    check("a link: --help prints the usage", /Usage/.test(run(viaLink, homes[1], "--help").out));
+    check("a link: an unknown argument still exits 2", run(viaLink, homes[1], "--updte").code === 2);
+
+    check("no client found: says so and names the file to copy from", direct.code === 0 && /No AI client/.test(direct.out) && direct.out.includes(path.join(homes[0], ".gemini", "config", "mcp_config.json")) && !/Detected/.test(direct.out), direct.out);
+    check("no client found, second run: the folder made by the first run is not a client", /No AI client/.test(run(installerPath, homes[0]).out));
+    fs.writeFileSync(path.join(homes[1], ".claude.json"), "{}");
+    fs.mkdirSync(path.join(homes[1], ".cursor"));
+    const named = run(installerPath, homes[1]).out;
+    check("clients found: they are named", /Restart [^\n]*Claude Code, Cursor to load/.test(named), named);
+    for (const h of [...homes, linkDir]) fs.rmSync(h, { recursive: true, force: true });
+
+    const broken = mkTempDir("figma-mcp-broken-");
+    fs.writeFileSync(path.join(broken, ".claude.json"), "{ not json");
+    const b = run(installerPath, broken).out;
+    check("the only config is broken: not reported as registered", /No client config could be changed/.test(b) && !/Restart Claude Code/.test(b), b);
+    check("the broken config is left alone", fs.readFileSync(path.join(broken, ".claude.json"), "utf8") === "{ not json");
+    fs.rmSync(broken, { recursive: true, force: true });
+
+    check("importing the installer does not run it", !installer.isMainScript(__filename) && !installer.isMainScript(undefined));
+    const steps = (platform) => installer.nextSteps({ manifestPath: "/x/manifest.json", clients: ["Claude Code"], platform }).join("\n");
+    check("macOS: hidden folder hint and Cmd shortcut", /Cmd \+ Shift \+ G/.test(steps("darwin")) && /Cmd \+ Option \+ P/.test(steps("darwin")) && !/Ctrl \+ Alt/.test(steps("darwin")), steps("darwin"));
+    check("Windows and Linux: Ctrl shortcut, no macOS hint", ["win32", "linux"].every((p) => /Ctrl \+ Alt \+ P/.test(steps(p)) && !/Cmd/.test(steps(p))));
+  }
+
+  console.log("\n== the Node a client config starts ==");
+  {
+    const links = {
+      "/opt/homebrew/bin/node": "/opt/homebrew/Cellar/node/22.1.0/bin/node",
+      "/run/fnm_multishells/12_3/bin/node": "/home/u/.fnm/node-versions/v22.1.0/installation/bin/node",
+    };
+    const at = (platform, execPath, pathEnv, extra = []) => {
+      const known = new Set([execPath, ...Object.keys(links), ...extra]);
+      const exists = (f) => known.has(f);
+      const real = (f) => { if (!exists(f)) throw new Error("ENOENT " + f); return links[f] || f; };
+      return (cfg, prev) => installer.nodeCommand(cfg, prev, { platform, execPath, pathEnv, exists, real });
+    };
+    const cursor = "/home/u/.cursor/mcp.json";
+    const brew = at("darwin", "/opt/homebrew/Cellar/node/22.1.0/bin/node", "/tmp/x/node_modules/.bin:/usr/bin:/opt/homebrew/bin", ["/my/node"]);
+    check("Homebrew: the link that survives an upgrade, not Cellar", brew(cursor) === "/opt/homebrew/bin/node", brew(cursor));
+    const nvm = "/home/u/.nvm/versions/node/v22.1.0/bin/node";
+    check("nvm: the full path of the running Node", at("darwin", nvm, "/usr/bin:/home/u/.nvm/versions/node/v22.1.0/bin")(cursor) === nvm);
+    const fnm = links["/run/fnm_multishells/12_3/bin/node"];
+    check("fnm: not the folder of one shell", at("linux", fnm, "/run/fnm_multishells/12_3/bin:/usr/bin")(cursor) === fnm);
+    check("another Node first in PATH is not taken", at("linux", nvm, "/usr/bin", ["/usr/bin/node"])(cursor) === nvm);
+    check("Claude Code keeps node", brew("/home/u/.claude.json") === "node");
+    check("Windows keeps node", at("win32", "C:\\node\\node.exe", "C:\\node")("C:/u/.cursor/mcp.json", "node") === "node");
+    check("a full path set by hand stays, also for Claude Code", brew(cursor, "/my/node") === "/my/node" && brew("/home/u/.claude.json", "/my/node") === "/my/node");
+    check("a full path to a Node that is gone is replaced", brew(cursor, "/gone/node") === "/opt/homebrew/bin/node");
+    check("another program as command is replaced", brew(cursor, "/opt/homebrew/bin/npx") === "/opt/homebrew/bin/node");
+
+    const home = mkTempDir("figma-mcp-node-");
+    const cfg = path.join(home, ".cursor", "mcp.json");
+    fs.mkdirSync(path.dirname(cfg));
+    installer.installOrUpdate({ home, appdata: null });
+    const first = JSON.parse(fs.readFileSync(cfg, "utf8"));
+    check("the installed config starts a Node that runs", require("child_process").execFileSync(first.mcpServers.mokido.command, ["-p", "1"], { encoding: "utf8" }).trim() === "1", first.mcpServers.mokido.command);
+    first.mcpServers.mokido.command = process.execPath;
+    fs.writeFileSync(cfg, JSON.stringify(first));
+    installer.installOrUpdate({ home, appdata: null, isUpdate: true });
+    check("--update keeps a full path set by hand", JSON.parse(fs.readFileSync(cfg, "utf8")).mcpServers.mokido.command === process.execPath);
+    first.mcpServers.mokido.command = path.join(home, "gone", "node");
+    fs.writeFileSync(cfg, JSON.stringify(first));
+    const lines = [];
+    const log = console.log;
+    console.log = (...a) => lines.push(a.join(" "));
+    try { installer.runDoctor(home, null); } finally { console.log = log; }
+    check("--doctor names a Node path that is gone", lines.some((l) => l.includes("Node is gone from")), lines);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
+  console.log("\n== VS Code (Copilot), Codex, Gemini CLI ==");
+  {
+    const quiet = (fn) => {
+      const lines = [];
+      const log = console.log;
+      console.log = (...a) => lines.push(a.join(" "));
+      try { fn(); } finally { console.log = log; }
+      return lines.join("\n");
+    };
+    const home = mkTempDir("figma-mcp-clients-");
+    const at = (...p) => path.join(home, ...p);
+    for (const dir of [".copilot", ".codex", ".gemini"]) fs.mkdirSync(at(dir));
+    fs.writeFileSync(at(".gemini", "settings.json"), JSON.stringify({ theme: "Dark" }));
+    const out = quiet(() => installer.installOrUpdate({ home, appdata: null }));
+    const token = fs.readFileSync(at(".mokido", "bridge_token.txt"), "utf8");
+    const index = at(".mokido", "mcp", "figma", "index.js").split(path.sep).join("/");
+    check("all three are named in the closing text", /Restart GitHub Copilot \(VS Code, CLI\), Codex, Gemini CLI to load/.test(out), out);
+
+    const copilot = JSON.parse(fs.readFileSync(at(".copilot", "mcp-config.json"), "utf8")).mcpServers.mokido;
+    check("Copilot entry has the type and tools its format wants", copilot.type === "stdio" && copilot.tools.join() === "*" && copilot.args[0] === index && copilot.env.FIGMA_BRIDGE_TOKEN === token, copilot);
+    const gemini = JSON.parse(fs.readFileSync(at(".gemini", "settings.json"), "utf8"));
+    check("Gemini CLI settings keep other keys", gemini.theme === "Dark" && gemini.mcpServers.mokido.command === "node", gemini);
+    const codexFile = at(".codex", "config.toml");
+    const codex = installer.readCodexServer(fs.readFileSync(codexFile, "utf8"), "mokido");
+    check("Codex table is written", codex.env.FIGMA_BRIDGE_TOKEN === token && !!codex.command, codex);
+    check("--doctor sees the Codex entry", /config\.toml \[canonical\] \(mokido entry: YES, .*bridge token set/.test(quiet(() => installer.runDoctor(home, null))));
+
+    const once = fs.readFileSync(codexFile, "utf8");
+    quiet(() => installer.installOrUpdate({ home, appdata: null, isUpdate: true }));
+    check("a second run leaves config.toml as it is", fs.readFileSync(codexFile, "utf8") === once);
+    const inline = 'mcp_servers = { other = { command = "x" } }\n';
+    fs.writeFileSync(codexFile, inline);
+    const refused = quiet(() => installer.installOrUpdate({ home, appdata: null, isUpdate: true }));
+    check("a layout the editor cannot handle stays untouched, with a way out", fs.readFileSync(codexFile, "utf8") === inline && /Skipping .*config\.toml.*codex mcp add/.test(refused), refused);
+    fs.rmSync(home, { recursive: true, force: true });
+
+    const bare = mkTempDir("figma-mcp-clients-");
+    fs.mkdirSync(path.join(bare, ".gemini"));
+    check("no client folders, no targets", getConfigTargets(bare, null).length === 0);
+    const support = process.platform === "win32" ? path.join(bare, "Roaming")
+      : path.join(bare, ...(process.platform === "darwin" ? ["Library", "Application Support"] : [".config"]));
+    fs.mkdirSync(path.join(support, "Code", "User"), { recursive: true });
+    check("VS Code alone is enough for the Copilot file", getConfigTargets(bare, support).map((t) => t.path).join() === path.join(bare, ".copilot", "mcp-config.json"));
+    fs.mkdirSync(path.join(bare, "cx"));
+    fs.mkdirSync(path.join(bare, "cp"));
+    const moved = getConfigTargets(bare, null, { COPILOT_HOME: path.join(bare, "cp"), CODEX_HOME: path.join(bare, "cx") }).map((t) => t.path);
+    check("COPILOT_HOME and CODEX_HOME are respected", moved.includes(path.join(bare, "cx", "config.toml")) && moved.includes(path.join(bare, "cp", "mcp-config.json")), moved);
+    fs.rmSync(bare, { recursive: true, force: true });
+  }
+
+  console.log("\n== config.toml is edited in place ==");
+  {
+    const { readCodexServer: read, writeCodexServer: write } = installer;
+    const values = { command: "node", args: ["C:/a b/index.js"], env: { FIGMA_BRIDGE_TOKEN: "new" } };
+    const before = [
+      "# my settings", 'model = "some-model"  # keep', 'notes = """', "[mcp_servers.mokido]", 'command = "fake"', '"""',
+      "", "[mcp_servers.other]", 'args = [', '  "[mcp_servers.mokido]", # trap', "]", "",
+    ].join("\n");
+    const mine = ["[mcp_servers.mokido] # ours", 'command = "old"', "args = [", '  "a",', '  "b",', "]", "tool_timeout_sec = 120", ""].join("\n");
+    const env = ["[mcp_servers.mokido.env]", 'FIGMA_BRIDGE_TOKEN = "old"', 'FIGMA_PERSONAL_ACCESS_TOKEN = "pat"', ""].join("\n");
+    const after = ["", "[profiles.x]", 'model = "y"', ""].join("\n");
+
+    const added = write(before, "mokido", values);
+    check("a new server is appended, the rest stays byte for byte", added.startsWith(before) && read(added, "mokido").command === "node", added);
+    const updated = write(before + mine + env + after, "mokido", values);
+    check("an update changes only our three values", updated === before
+      + '[mcp_servers.mokido] # ours\ncommand = "node"\nargs = ["C:/a b/index.js"]\ntool_timeout_sec = 120\n'
+      + env.replace('"old"', '"new"') + after, updated);
+    const crlf = write((before + mine + env).replace(/\n/g, "\r\n"), "mokido", values);
+    check("CRLF files stay CRLF", !/[^\r]\n/.test(crlf) && read(crlf, "mokido").env.FIGMA_BRIDGE_TOKEN === "new", crlf);
+    check("no newline at the end of the file", write('a = 1', "mokido", values).startsWith("a = 1\n\n[mcp_servers.mokido]\n"));
+    check("a quoted table name is the same server", !write('[mcp_servers."mokido"]\ncommand = "x"\n', "mokido", values).includes("[mcp_servers.mokido]\n"));
+    const refuses = (text) => { try { write(text, "mokido", values); return false; } catch (e) { return true; } };
+    check("inline, dotted, remote and unreadable layouts are refused", [
+      '[mcp_servers]\nmokido = { command = "x" }\n', '[mcp_servers]\nmokido.command = "x"\n', 'mcp_servers.mokido.command = "x"\n',
+      '[mcp_servers.mokido]\nenv = { A = "b" }\n', '[mcp_servers.mokido]\nurl = "https://example.com"\n', "[[mcp_servers.mokido]]\n", "not toml\n",
+    ].every(refuses));
+  }
+
+  console.log("\n== --uninstall takes back what the installer did ==");
+  {
+    const { spawnSync } = require("child_process");
+    const home = mkTempDir("figma-mcp-uninstall-");
+    const at = (...p) => path.join(home, ...p);
+    const appdata = at("AppData", "Roaming");
+    const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home, APPDATA: appdata, LOCALAPPDATA: at("AppData", "Local"), XDG_CONFIG_HOME: at(".config") });
+    delete env.CODEX_HOME;
+    delete env.COPILOT_HOME;
+    const cli = (...argv) => {
+      const r = spawnSync(process.execPath, [installerPath, ...argv], { encoding: "utf8", env, timeout: 30000 });
+      return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    const other = { mcpServers: { other: { command: "x", args: ["figma"] }, figma: { url: "https://example.com/mcp" } }, theme: "dark" };
+    const json = [seedClaudeDesktopConfigPath(home, appdata), at(".claude.json"), at(".cursor", "mcp.json"), at(".codeium", "windsurf", "mcp_config.json"),
+      at(".copilot", "mcp-config.json"), at(".gemini", "settings.json"), at(".gemini", "antigravity", "mcp_config.json")];
+    const toml = at(".codex", "config.toml");
+    const tomlText = '# mine\nmodel = "m"\n\n[mcp_servers.other]\ncommand = "x" # keep\n';
+    for (const f of json) put(f, JSON.stringify(other));
+    put(toml, tomlText);
+
+    const never = cli("--uninstall");
+    check("nothing installed: says so, exits 0, configs untouched", never.code === 0 && /Nothing to remove/.test(never.out)
+      && json.every((f) => fs.readFileSync(f, "utf8") === JSON.stringify(other)) && !fs.existsSync(at(".cursor", "mcp.json.bak")), never);
+
+    cli("--token", "figd_example");
+    check("setup: every config has the entry", [...json, toml].every((f) => fs.readFileSync(f, "utf8").includes("figd_example")));
+    put(at(".mokido", "mcp", "notes.txt"), "mine");
+    const gone = cli("--uninstall");
+    check("exits 0 and names the clients to restart", gone.code === 0 && /Restart [^\n]*Claude Desktop[^\n]*Codex/.test(gone.out), gone);
+    check("JSON configs are back to what they were, a foreign figma server included", json.every((f) => JSON.stringify(JSON.parse(fs.readFileSync(f, "utf8"))) === JSON.stringify(other)));
+    check("config.toml is back byte for byte", fs.readFileSync(toml, "utf8") === tomlText, fs.readFileSync(toml, "utf8"));
+    check("our files are gone, a foreign one stays and is named", fs.readdirSync(at(".mokido")).join() === "mcp" && fs.readdirSync(at(".mokido", "mcp")).join() === "notes.txt" && /left in place: [^\n]*notes\.txt/.test(gone.out), gone.out);
+    check("a saved Figma token is mentioned, not printed", /personal access token was in these configs/.test(gone.out) && !gone.out.includes("figd_example"), gone.out);
+    const again = cli("--uninstall");
+    check("a second run is harmless", again.code === 0 && /Nothing to remove/.test(again.out), again);
+
+    fs.rmSync(at(".mokido"), { recursive: true });
+    cli();
+    put(at(".cursor", "mcp.json"), '{ "mcpServers": { "mokido": { } ');
+    put(at(".gemini", "settings.json"), "{ broken");
+    const partly = cli("--uninstall");
+    check("a broken config that names Mokido: untouched, reported, exit 1", partly.code === 1 && /Could not edit [^\n]*mcp\.json/.test(partly.out) && fs.readFileSync(at(".cursor", "mcp.json"), "utf8") === '{ "mcpServers": { "mokido": { } ', partly);
+    check("a broken config without Mokido is not our business", !/settings\.json/.test(partly.out), partly.out);
+    check("the rest is still removed", !fs.existsSync(at(".mokido")) && !fs.readFileSync(at(".claude.json"), "utf8").includes("mokido"));
+
+    const checkout = at("checkout");
+    put(path.join(checkout, "figma", "index.js"), "// source");
+    fs.mkdirSync(at(".mokido"));
+    fs.symlinkSync(checkout, at(".mokido", "mcp"), "junction");
+    cli("--uninstall");
+    check("a linked checkout: the link goes, the files behind it stay", !fs.existsSync(at(".mokido")) && fs.existsSync(path.join(checkout, "figma", "index.js")));
+    fs.rmSync(home, { recursive: true, force: true });
+
+    fs.mkdirSync(home);
+    cli();
+    const alone = cli("--uninstall");
+    check("installed without any client: nothing is left at all", alone.code === 0 && fs.readdirSync(home).length === 0, { alone, left: fs.readdirSync(home) });
+    const mixed = cli("--uninstall", "--update");
+    check("--uninstall with another option changes nothing", mixed.code === 2 && /goes alone/.test(mixed.out) && fs.readdirSync(home).length === 0, mixed);
+    fs.rmSync(home, { recursive: true, force: true });
+
+    const { removeCodexServer: drop, writeCodexServer: add } = installer;
+    const values = { command: "node", args: ["i.js"], env: { FIGMA_BRIDGE_TOKEN: "t" } };
+    const samples = ["", "a = 1\n", "a = 1\r\n\r\n[t]\r\nb = 2\r\n", "a = 1\n\n\n", '[mcp_servers.mokido2]\ncommand = "x"\n'];
+    check("Codex: add, then remove gives the same text", samples.every((s) => drop(add(s, "mokido", values), "mokido") === s), samples.map((s) => drop(add(s, "mokido", values), "mokido")));
+    const middle = "a = 1\n\n[mcp_servers.mokido]\ncommand = \"n\"\n# note\n\n[mcp_servers.mokido.tools.x]\ny = 1\n\n# next\n[z]\nc = 3\n";
+    check("Codex: sub-tables go, comments and neighbours stay", drop(middle, "mokido") === "a = 1\n# note\n\n# next\n[z]\nc = 3\n", drop(middle, "mokido"));
   }
 
   console.log(`\n${failures === 0 ? "All install.mjs checks passed." : failures + " check(s) FAILED."}`);

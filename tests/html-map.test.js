@@ -17,7 +17,7 @@ function check(name, ok, detail) {
 
 const ROOT = path.join(__dirname, "..");
 const ctx = vm.createContext({});
-["html-map.js", "html-grid.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(ROOT, "figma-plugin-src", f), "utf8"), ctx));
+["html-map.js", "html-margin.js", "html-grid.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(ROOT, "figma-plugin-src", f), "utf8"), ctx));
 const htmlMap = ctx.htmlMap;
 const j = (x) => JSON.parse(JSON.stringify(x)); // plain objects out of the vm realm
 

@@ -33,6 +33,26 @@ function walk(dir, out = []) {
 const chk = spawnSync(process.execPath, [path.join(ROOT, "scripts", "build-plugin.mjs"), "--check"], { encoding: "utf8" });
 check("figma-plugin/code.js equals the build of figma-plugin-src/", chk.status === 0, (chk.stderr || "").trim());
 
+// (a2) line endings of the sources do not leak into the built files: each keeps its own
+{
+  const os = require("os");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mokido-build-"));
+  for (const d of ["scripts", "figma-plugin", "figma-plugin-src"]) fs.cpSync(path.join(ROOT, d), path.join(tmp, d), { recursive: true });
+  const code = path.join(tmp, "figma-plugin", "code.js"), ui = path.join(tmp, "figma-plugin", "ui.html");
+  const srcDir = path.join(tmp, "figma-plugin-src");
+  const toCRLF = (s) => lf(s).replace(/\n/g, "\r\n");
+  const convert = (f, to) => fs.writeFileSync(f, to(fs.readFileSync(f, "utf8")));
+  for (const [srcEol, srcTo] of [["CRLF", toCRLF], ["LF", lf]]) for (const [outEol, outTo] of [["LF", lf], ["CRLF", toCRLF]]) {
+    for (const f of fs.readdirSync(srcDir)) convert(path.join(srcDir, f), srcTo);
+    convert(code, outTo); convert(ui, outTo);
+    const want = [fs.readFileSync(code, "utf8"), fs.readFileSync(ui, "utf8")];
+    const r = spawnSync(process.execPath, [path.join(tmp, "scripts", "build-plugin.mjs")], { encoding: "utf8" });
+    check("build: " + srcEol + " sources, " + outEol + " output files: a rebuild changes nothing",
+      r.status === 0 && fs.readFileSync(code, "utf8") === want[0] && fs.readFileSync(ui, "utf8") === want[1], (r.stderr || "").trim());
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 // (b) require cycles in figma/
 const figmaFiles = walk(path.join(ROOT, "figma"));
 const graph = new Map();

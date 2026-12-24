@@ -3,7 +3,7 @@ const { optimizeFigmaData } = require("../optimizer");
 const { outputBudgetInfo, truncationNote, resultBudget, capNoteNoOffset } = require("./budget");
 const { ECONOMY } = require("./config");
 const { classifyServerCode, withServerHint, toJson } = require("./hints");
-const { errorLocation } = require("./jobs");
+const { errorDetails } = require("./jobs");
 const { shieldParams } = require("./script-prep");
 const { byteLength, cutToBytes, shrinkToBudget } = require("./shrink");
 const { compressValidationError, compressValidationDeep } = require("./validation");
@@ -133,7 +133,11 @@ function captureOptions(args, defaultScale = ECONOMY.scale) {
 function buildErrorEnvelope(error) {
   const rawMessage = compressValidationError(error && error.message ? error.message : String(error));
   const code = (error && error.code) || classifyServerCode(rawMessage) || null;
-  return { ok: false, code, error: withServerHint(rawMessage), ...errorLocation(error) };
+  const details = errorDetails(error);
+  if (details.checkpoint_id) {
+    details.note = "The script stopped halfway; these changes are still on the canvas. Finish them by id, or figma_rollback this checkpoint_id before running the script again.";
+  }
+  return { ok: false, code, error: withServerHint(rawMessage), ...details };
 }
 
 // Catches a SyntaxError in the agent's code BEFORE it is queued for the plugin:

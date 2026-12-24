@@ -15,7 +15,7 @@
      "success": true,
      "description": "Insert SVG \"Arrow\"",
      "result": {
-      "nodeId": "1:16",
+      "nodeId": "1:4",
       "name": "Arrow",
       "type": "FRAME",
       "width": 24,
@@ -25,10 +25,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Arrow",
-     "targetId": "1:16",
+     "targetId": "1:4",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:16"
+      "1:4"
      ],
      "modified": [],
      "warnings": [],
@@ -116,7 +116,7 @@
       "clipsContent": false
      },
      {
-      "id": "1:16",
+      "id": "1:4",
       "type": "FRAME",
       "name": "Arrow",
       "visible": true,
@@ -134,7 +134,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:17",
+        "id": "1:5",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -162,14 +162,14 @@
      }
     ],
     "selection": [
-     "1:16"
+     "1:4"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:16"
+    "1:4"
    ]
   ],
   "notifies": [

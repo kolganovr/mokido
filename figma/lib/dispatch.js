@@ -1,7 +1,7 @@
 const { BRIDGE_PORT, BRIDGE_TOKEN, ECONOMY, ORIGIN_ID } = require("./config");
 const { state, wsClients, pendingCommands, waitForClient } = require("./state");
 const { recentlyRejectedPlugin, wrongPluginCopyMessage } = require("./auth");
-const { jobs, touchJob, findBusyJob, quietMs, errorLocation } = require("./jobs");
+const { jobs, touchJob, findBusyJob, quietMs, errorDetails } = require("./jobs");
 const { tryBecomeMaster } = require("./master");
 const { stripFontMemoCode } = require("./script-prep");
 
@@ -178,7 +178,7 @@ async function sendCommandToPlugin(payload, timeoutMs = 45000, options = {}) {
       } else {
         const err = new Error(response.error || "Execution failed in Figma sandbox");
         if (response.code) err.code = response.code;
-        Object.assign(err, errorLocation(response));
+        Object.assign(err, errorDetails(response));
         reject(err);
       }
     });
@@ -247,7 +247,7 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
         const parsed = JSON.parse(errText);
         detail = parsed.error || errText;
         code = parsed.code || null;
-        loc = errorLocation(parsed);
+        loc = errorDetails(parsed);
         foldLate(parsed);
       } catch (e) {}
       // A 500 from /execute is the master relaying a real tool failure
@@ -268,7 +268,7 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
     if (pathname !== "/execute" || data.success || data.__escalated) return data;
     const err = new Error(data.error || "Execution failed in Figma sandbox");
     if (data.code) err.code = data.code;
-    Object.assign(err, errorLocation(data));
+    Object.assign(err, errorDetails(data));
     throw err;
   } catch (err) {
     // The owner of :8765 is gone, or alive but wedged — claim the port

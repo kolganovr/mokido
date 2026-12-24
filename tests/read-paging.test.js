@@ -180,6 +180,17 @@ try {
 } finally { MCP_CLIENT.name = saved; }
 
 const spillText = serverInstructions(true), inlineText = serverInstructions(false);
+// T-154: in Code Mode the model sees only the instructions, not the schemas, so the main
+// signatures are there; every name in them must be a declared argument.
+for (const [who, text] of [["spilling", spillText], ["inline", inlineText]]) {
+  const line = text.split("\n").find(l => /^Args/.test(l)) || "";
+  const sigs = [...line.matchAll(/(\w+)\{([^}]*)\}/g)].map(m => [m[1].replace(/^(?!figma_)/, "figma_"), m[2].replace(/:'[^']*'/g, "").split(",").map(s => s.replace("[]", "").trim())]);
+  check("instructions (" + who + "): signatures of the four main tools", ["figma_inspect", "figma_execute_code", "figma_screenshot", "figma_job_status"].every(n => sigs.some(s => s[0] === n)), line);
+  const { TOOLS } = require("../figma/lib/tools");
+  const unknown = sigs.flatMap(([n, names]) => { const t = TOOLS.find(x => x.name === n); return names.filter(k => !t || !(k in t.inputSchema.properties)).map(k => n + "." + k); });
+  check("instructions (" + who + "): every argument named there is declared", sigs.length > 0 && unknown.length === 0, unknown);
+  check("instructions (" + who + "): at most 2000 characters", text.length <= 2000, text.length);
+}
 check("instructions for spilling clients unchanged (max 3900)", spillText === SERVER_INSTRUCTIONS && /max 3900/.test(spillText));
 check("instructions for inline clients: no 3900, mention next_offset", !/3900/.test(inlineText) && /next_offset/.test(inlineText));
 check("both instructions <= 2000 chars", spillText.length <= 2000 && inlineText.length <= 2000, [spillText.length, inlineText.length]);

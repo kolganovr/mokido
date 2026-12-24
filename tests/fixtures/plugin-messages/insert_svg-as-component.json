@@ -17,7 +17,7 @@
      "success": true,
      "description": "Insert SVG \"Icon / Check\"",
      "result": {
-      "nodeId": "1:15",
+      "nodeId": "1:3",
       "name": "Icon / Check",
       "type": "COMPONENT",
       "width": 32,
@@ -27,11 +27,11 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Icon / Check",
-     "targetId": "1:15",
+     "targetId": "1:3",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:13",
-      "1:15"
+      "1:1",
+      "1:3"
      ],
      "modified": [],
      "warnings": [],
@@ -54,7 +54,7 @@
      "success": true,
      "description": "Insert SVG \"Vector\"",
      "result": {
-      "nodeId": "1:18",
+      "nodeId": "1:6",
       "name": "Icon / SVG Vector",
       "type": "COMPONENT",
       "width": 24,
@@ -64,11 +64,11 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Icon / SVG Vector",
-     "targetId": "1:18",
+     "targetId": "1:6",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:16",
-      "1:18"
+      "1:4",
+      "1:6"
      ],
      "modified": [],
      "warnings": [],
@@ -86,7 +86,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:15",
+      "id": "1:3",
       "type": "COMPONENT",
       "name": "Icon / Check",
       "visible": true,
@@ -105,7 +105,7 @@
       "componentProperties": {},
       "children": [
        {
-        "id": "1:14",
+        "id": "1:2",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -132,7 +132,7 @@
       ]
      },
      {
-      "id": "1:18",
+      "id": "1:6",
       "type": "COMPONENT",
       "name": "Icon / SVG Vector",
       "visible": true,
@@ -151,7 +151,7 @@
       "componentProperties": {},
       "children": [
        {
-        "id": "1:17",
+        "id": "1:5",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -179,17 +179,17 @@
      }
     ],
     "selection": [
-     "1:18"
+     "1:6"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:15"
+    "1:3"
    ],
    [
-    "1:18"
+    "1:6"
    ]
   ],
   "notifies": [

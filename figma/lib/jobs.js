@@ -183,12 +183,23 @@ function waitForJob(id, ms) {
 // any more keeps its result for figma_job_status when it has something to tell.
 // Where in the agent's code a failure happened (the plugin sends line/column/at
 // for runtime errors, this server for syntax errors); {} when unknown.
-function errorLocation(src) {
+function errorDetails(src) {
   const loc = {};
   if (!src) return loc;
   if (Number.isFinite(Number(src.line)) && src.line !== null && src.line !== "") loc.line = Number(src.line);
   if (Number.isFinite(Number(src.column)) && src.column !== null && src.column !== "") loc.column = Number(src.column);
   if (typeof src.at === "string" && src.at) loc.at = src.at;
+  // What the script had changed before it threw (T-158). Applied again at every hop
+  // (plugin -> master -> proxy), so the total survives the cut.
+  for (const key of ["created", "modified"]) {
+    const ids = src[key];
+    if (!Array.isArray(ids) || !ids.length) continue;
+    const total = Math.max(ids.length, Number(src[key + "_count"]) || 0);
+    loc[key] = ids.slice(0, EFFECT_IDS_MAX).map(String);
+    if (total > loc[key].length) loc[key + "_count"] = total;
+  }
+  const checkpoint = src.checkpointId || src.checkpoint_id;
+  if (checkpoint && (loc.created || loc.modified)) loc.checkpoint_id = String(checkpoint);
   return loc;
 }
 
@@ -202,7 +213,7 @@ function settleCommand(data, client) {
     error: failed ? (data.error || "Execution failed in Figma sandbox") : null,
     code: data.code || null,
     finishedAt: Date.now(),
-    ...(failed ? errorLocation(data) : {})
+    ...(failed ? errorDetails(data) : {})
   };
   if (resolver) {
     state.commandResolvers.delete(data.id);
@@ -309,8 +320,8 @@ async function readJobSnapshot(id, waitMs) {
   if (isUnknownOutcome(job)) job.claimed = true; else jobs.delete(job.id);
   // late: it was shown as stalled and then answered after all.
   const late = job.stalledReports > 0 && !isUnknownOutcome(job) ? { late: true } : {};
-  if (job.status === "error") return { ok: false, status: "error", job_id: job.id, code: job.code, error: job.error, ...errorLocation(job), ...late };
+  if (job.status === "error") return { ok: false, status: "error", job_id: job.id, code: job.code, error: job.error, ...errorDetails(job), ...late };
   return { ok: true, status: "done", job_id: job.id, response: job.result, script: job.script || null, target: job.target || null, ...late };
 }
 
-module.exports = { jobs, jobWaiters, JOBS_MAX, touchJob, sweepJobs, takeLate, quietMs, waitForJob, errorLocation, settleCommand, findBusyJob, failCommandsOfClient, readJobSnapshot };
+module.exports = { jobs, jobWaiters, JOBS_MAX, touchJob, sweepJobs, takeLate, quietMs, waitForJob, errorDetails, settleCommand, findBusyJob, failCommandsOfClient, readJobSnapshot };

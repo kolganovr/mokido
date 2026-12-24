@@ -16,7 +16,7 @@
      "success": true,
      "description": "Insert SVG \"Fill\"",
      "result": {
-      "nodeId": "1:13",
+      "nodeId": "1:1",
       "name": "Fill",
       "type": "FRAME",
       "width": 24,
@@ -26,10 +26,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Fill",
-     "targetId": "1:13",
+     "targetId": "1:1",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:13"
+      "1:1"
      ],
      "modified": [],
      "warnings": [],
@@ -53,7 +53,7 @@
      "success": true,
      "description": "Insert SVG \"Stroke\"",
      "result": {
-      "nodeId": "1:15",
+      "nodeId": "1:3",
       "name": "Stroke",
       "type": "FRAME",
       "width": 48,
@@ -63,10 +63,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Stroke",
-     "targetId": "1:15",
+     "targetId": "1:3",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:15"
+      "1:3"
      ],
      "modified": [],
      "warnings": [],
@@ -91,7 +91,7 @@
      "success": true,
      "description": "Insert SVG \"Universal\"",
      "result": {
-      "nodeId": "1:17",
+      "nodeId": "1:5",
       "name": "Universal",
       "type": "FRAME",
       "width": 48,
@@ -101,10 +101,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Universal",
-     "targetId": "1:17",
+     "targetId": "1:5",
      "checkpointId": "cp_loyw3v28_3",
      "created": [
-      "1:17"
+      "1:5"
      ],
      "modified": [],
      "warnings": [],
@@ -128,7 +128,7 @@
      "success": true,
      "description": "Insert SVG \"Short hex\"",
      "result": {
-      "nodeId": "1:19",
+      "nodeId": "1:7",
       "name": "Short hex",
       "type": "FRAME",
       "width": 24,
@@ -138,10 +138,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Short hex",
-     "targetId": "1:19",
+     "targetId": "1:7",
      "checkpointId": "cp_loyw3v28_4",
      "created": [
-      "1:19"
+      "1:7"
      ],
      "modified": [],
      "warnings": [],
@@ -165,7 +165,7 @@
      "success": true,
      "description": "Insert SVG \"Black\"",
      "result": {
-      "nodeId": "1:21",
+      "nodeId": "1:9",
       "name": "Black",
       "type": "FRAME",
       "width": 24,
@@ -175,10 +175,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Black",
-     "targetId": "1:21",
+     "targetId": "1:9",
      "checkpointId": "cp_loyw3v28_5",
      "created": [
-      "1:21"
+      "1:9"
      ],
      "modified": [],
      "warnings": [],
@@ -202,7 +202,7 @@
      "success": true,
      "description": "Insert SVG \"Clamped\"",
      "result": {
-      "nodeId": "1:23",
+      "nodeId": "1:11",
       "name": "Clamped",
       "type": "FRAME",
       "width": 24,
@@ -212,10 +212,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Clamped",
-     "targetId": "1:23",
+     "targetId": "1:11",
      "checkpointId": "cp_loyw3v28_6",
      "created": [
-      "1:23"
+      "1:11"
      ],
      "modified": [],
      "warnings": [],
@@ -233,7 +233,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "FRAME",
       "name": "Fill",
       "visible": true,
@@ -251,7 +251,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:14",
+        "id": "1:2",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -276,7 +276,7 @@
         "strokes": []
        },
        {
-        "id": "1:15",
+        "id": "1:3",
         "type": "FRAME",
         "name": "Stroke",
         "visible": true,
@@ -294,7 +294,7 @@
         "clipsContent": false,
         "children": [
          {
-          "id": "1:16",
+          "id": "1:4",
           "type": "VECTOR",
           "name": "Vector",
           "visible": true,
@@ -319,7 +319,7 @@
           ]
          },
          {
-          "id": "1:17",
+          "id": "1:5",
           "type": "FRAME",
           "name": "Universal",
           "visible": true,
@@ -337,7 +337,7 @@
           "clipsContent": false,
           "children": [
            {
-            "id": "1:18",
+            "id": "1:6",
             "type": "VECTOR",
             "name": "Vector",
             "visible": true,
@@ -362,7 +362,7 @@
             ]
            },
            {
-            "id": "1:19",
+            "id": "1:7",
             "type": "FRAME",
             "name": "Short hex",
             "visible": true,
@@ -380,7 +380,7 @@
             "clipsContent": false,
             "children": [
              {
-              "id": "1:20",
+              "id": "1:8",
               "type": "VECTOR",
               "name": "Vector",
               "visible": true,
@@ -405,7 +405,7 @@
               "strokes": []
              },
              {
-              "id": "1:21",
+              "id": "1:9",
               "type": "FRAME",
               "name": "Black",
               "visible": true,
@@ -423,7 +423,7 @@
               "clipsContent": false,
               "children": [
                {
-                "id": "1:22",
+                "id": "1:10",
                 "type": "VECTOR",
                 "name": "Vector",
                 "visible": true,
@@ -448,7 +448,7 @@
                 "strokes": []
                },
                {
-                "id": "1:23",
+                "id": "1:11",
                 "type": "FRAME",
                 "name": "Clamped",
                 "visible": true,
@@ -466,7 +466,7 @@
                 "clipsContent": false,
                 "children": [
                  {
-                  "id": "1:24",
+                  "id": "1:12",
                   "type": "VECTOR",
                   "name": "Vector",
                   "visible": true,
@@ -504,29 +504,29 @@
      }
     ],
     "selection": [
-     "1:23"
+     "1:11"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:13"
+    "1:1"
    ],
    [
-    "1:15"
+    "1:3"
    ],
    [
-    "1:17"
+    "1:5"
    ],
    [
-    "1:19"
+    "1:7"
    ],
    [
-    "1:21"
+    "1:9"
    ],
    [
-    "1:23"
+    "1:11"
    ]
   ],
   "notifies": [

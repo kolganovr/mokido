@@ -11,9 +11,10 @@ const fs = require("fs");
 const os = require("os");
 const http = require("http");
 const { spawnSync } = require("child_process");
+const { testPort } = require("./helpers/test-port");
 
 for (const k of Object.keys(process.env)) if (/^FIGMA_/i.test(k)) delete process.env[k];
-process.env.FIGMA_BRIDGE_PORT = "18831";
+process.env.FIGMA_BRIDGE_PORT = String(testPort(18831));
 const srv = require("../figma/index.js");
 const H = require("./helpers/server-harness");
 const { sleep, startServer, waitMaster, waitClients, startFakePlugin, HANG } = H;
@@ -94,6 +95,12 @@ async function units() {
   srv.touchJob("e2", { kind: "EXECUTE", detached: "escalated" });
   srv.settleCommand({ id: "e2", success: false, error: "script threw", code: "SCRIPT_ERROR", line: 3 });
   check("escalated EXECUTE that failed is kept as error with code and line", jobs.get("e2") && jobs.get("e2").status === "error" && jobs.get("e2").code === "SCRIPT_ERROR" && jobs.get("e2").line === 3 && jobs.get("e2").error === "script threw");
+
+  // T-158: figma_job_status on a failed script names what it left on the canvas.
+  srv.touchJob("e3", { kind: "EXECUTE", detached: "escalated" });
+  srv.settleCommand({ id: "e3", success: false, error: "script threw", created: ids(25), modified: ["9:1"], checkpointId: "cp_9" });
+  const e3 = srv.buildErrorEnvelope(await srv.readJobSnapshot("e3", 0));
+  check("a failed job reports its created ids, the total and the checkpoint", e3.created && e3.created.length === 20 && e3.created_count === 25 && e3.modified.length === 1 && e3.checkpoint_id === "cp_9", e3);
 
   srv.touchJob("r1", { kind: "SCREENSHOT", detached: "timeout" });
   srv.settleCommand({ id: "r1", success: true, result: "img" });
@@ -422,7 +429,7 @@ async function proxyUnits() {
       res.end(JSON.stringify(req.url.indexOf("/job") === 0 ? { ok: true, status: "done", __late: late } : { success: true, result: 1, __late: late }));
     });
   });
-  await new Promise((r) => fake.listen(18831, "127.0.0.1", r));
+  await new Promise((r) => fake.listen(testPort(18831), "127.0.0.1", r));
   state.isBridgeMaster = false;
   try {
     const r = await srv.sendCommandToPlugin({ code: "x", description: "d" }, 2000, { escalateMs: 300 });
@@ -453,7 +460,7 @@ async function proxyUnits() {
 // ---------------------------------------------------------------------------
 // live master + fake plugin, raw HTTP the way a proxy talks
 // ---------------------------------------------------------------------------
-const PORT = 18830;
+const PORT = testPort(18830);
 async function live() {
   console.log("== live server: late results over /execute and /job ==");
   const server = startServer({ port: PORT, env: {
@@ -761,7 +768,7 @@ async function compatUnits() {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(req.url.indexOf("/job") === 0 ? { ok: false, code: "JOB_NOT_FOUND", error: "No job" } : { success: true, result: [] }));
   });
-  await new Promise((r) => fake.listen(18831, "127.0.0.1", r));
+  await new Promise((r) => fake.listen(testPort(18831), "127.0.0.1", r));
   const prev = state.isBridgeMaster;
   state.isBridgeMaster = false;
   try {
@@ -796,7 +803,7 @@ async function liveTools() {
   const delayed = (ms, out) => () => sleep(ms).then(() => out);
   try {
     // ---- master: running -> stalled -> plugin answers
-    const M = spawn(18840, { FIGMA_MCP_TIMEOUT_MS: "1200" });
+    const M = spawn(testPort(18840), { FIGMA_MCP_TIMEOUT_MS: "1200" });
     await M.initialize();
     await waitMaster(M);
     await plugin(M, 1);
@@ -840,12 +847,12 @@ async function liveTools() {
     delete plans["Get Selected Nodes"];
 
     // ---- proxies: block goes to the agent that ran the job
-    const A = spawn(18841);
+    const A = spawn(testPort(18841));
     await A.initialize();
     await waitMaster(A);
     await plugin(A, 1);
-    const B = spawn(18841);
-    const C = spawn(18841);
+    const B = spawn(testPort(18841));
+    const C = spawn(testPort(18841));
     await B.initialize();
     await C.initialize();
     plans.pbuild = delayed(1700, { result: { built: true }, created: ["5:1", "5:2"], checkpointId: "cp_p" });
@@ -866,11 +873,11 @@ async function liveTools() {
     check("P1: full result once via the proxy, with late: true, no block about itself", J(pfull).status === "done" && J(pfull).late === true && !hasLate(pfull), pfull.content[0].text.slice(0, 200));
 
     // ---- master killed mid-job
-    const K = spawn(18842);
+    const K = spawn(testPort(18842));
     await K.initialize();
     await waitMaster(K);
     const kp = await plugin(K, 1);
-    const L = spawn(18842);
+    const L = spawn(testPort(18842));
     await L.initialize();
     plans.kjob = () => HANG;
     const kesc = await L.tool("figma_execute_code", { code: "await 1; return 1;", description: "kjob" });
@@ -909,10 +916,10 @@ async function journalTests() {
     // (a) stdin closed -> reason line; and no script code, file name or token in the file
     const dir = mkdir();
     const f1 = path.join(dir, "a.log");
-    const S = startServer({ port: 18850, env: { FIGMA_MCP_LOG_FILE: f1 } });
+    const S = startServer({ port: testPort(18850), env: { FIGMA_MCP_LOG_FILE: f1 } });
     await S.initialize();
     await waitMaster(S);
-    const p = startFakePlugin({ port: 18850, token: S.token, fileName: "Secret Brand File", handler: () => ({ result: "ok" }) });
+    const p = startFakePlugin({ port: testPort(18850), token: S.token, fileName: "Secret Brand File", handler: () => ({ result: "ok" }) });
     await p.opened;
     await waitClients(S, 1);
     await S.tool("figma_execute_code", { code: "return 'SCRIPT_MARKER_7731';", description: "marker job" });
@@ -929,7 +936,7 @@ async function journalTests() {
     // (b) uncaught exception and unhandled rejection: stack in the file, process still dies
     for (const [mode, kind, msg] of [["1", "uncaughtException", "test crash"], ["reject", "unhandledRejection", "test rejection"]]) {
       const f = path.join(mkdir(), mode + ".log");
-      const C = startServer({ port: 18851, env: { FIGMA_MCP_LOG_FILE: f, FIGMA_MCP_TEST_CRASH: mode } });
+      const C = startServer({ port: testPort(18851), env: { FIGMA_MCP_LOG_FILE: f, FIGMA_MCP_TEST_CRASH: mode } });
       await C.initialize();
       await exited(C);
       const lg = readLog(f);
@@ -939,14 +946,14 @@ async function journalTests() {
 
     // (c) default path is os.tmpdir()/mokido-server.log; =0 writes nothing
     const tdir = mkdir();
-    const D = startServer({ port: 18852, env: { TEMP: tdir, TMP: tdir, TMPDIR: tdir, FIGMA_MCP_LOG_FILE: "" } });
+    const D = startServer({ port: testPort(18852), env: { TEMP: tdir, TMP: tdir, TMPDIR: tdir, FIGMA_MCP_LOG_FILE: "" } });
     await D.initialize();
     await waitMaster(D);
     await D.stop();
     await exited(D);
     check("journal: on by default, in the temp dir as mokido-server.log", /start v/.test(readLog(path.join(tdir, "mokido-server.log"))), fs.readdirSync(tdir));
     const tdir2 = mkdir();
-    const Z = startServer({ port: 18853, env: { TEMP: tdir2, TMP: tdir2, TMPDIR: tdir2, FIGMA_MCP_LOG_FILE: "0" } });
+    const Z = startServer({ port: testPort(18853), env: { TEMP: tdir2, TMP: tdir2, TMPDIR: tdir2, FIGMA_MCP_LOG_FILE: "0" } });
     await Z.initialize();
     await waitMaster(Z);
     await Z.stop();
@@ -957,7 +964,7 @@ async function journalTests() {
     const f4 = path.join(mkdir(), "big.log");
     fs.writeFileSync(f4, "old line of the journal that is long enough to fill space\n".repeat(6000));
     const big0 = fs.statSync(f4).size;
-    const G = startServer({ port: 18854, env: { FIGMA_MCP_LOG_FILE: f4 } });
+    const G = startServer({ port: testPort(18854), env: { FIGMA_MCP_LOG_FILE: f4 } });
     await G.initialize();
     await waitMaster(G);
     await G.stop();

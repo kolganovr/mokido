@@ -7,6 +7,7 @@
 // WebSocket, ports 18809-18819 only. Pins today's behaviour, not "correct"
 // behaviour. Needs Node >= 22 (global WebSocket). No dependencies.
 const H = require("./helpers/server-harness");
+const { testPort } = require("./helpers/test-port");
 const { sleep, startServer, waitMaster, waitClients, waitFor, bridgeStatus, startFakePlugin } = H;
 
 let failures = 0;
@@ -69,7 +70,7 @@ async function killAndWait(s) {
 
 // ------------------------------------------------------------ target routing
 async function routing() {
-  const m = await bootMaster(18809);
+  const m = await bootMaster(testPort(18809));
 
   const none = await exec(m);
   check("master, no plugin: error", none.err && none.ok === false, none);
@@ -144,7 +145,7 @@ async function routing() {
 
 // ------------------------------------- ambiguous focus and same-name documents
 async function ambiguity() {
-  const m = await bootMaster(18810);
+  const m = await bootMaster(testPort(18810));
   const A = await plug(m, "Dup");
   const A2 = await plug(m, "Dup");
   await connected(m, 2);
@@ -190,8 +191,8 @@ async function ambiguity() {
 
 // ------------------------------------------------------- master / proxy mode
 async function proxy() {
-  const m = await bootMaster(18811);
-  const p = await boot(18811);
+  const m = await bootMaster(testPort(18811));
+  const p = await boot(testPort(18811));
   await p.waitStderr(/already in use\. Forwarding commands to existing bridge instance/);
   check("second process on the port reports it forwards to the existing bridge", /Forwarding commands/.test(p.stderr()), p.stderr());
   check("first process did not log a port conflict", !/already in use/.test(m.stderr()), m.stderr());
@@ -254,8 +255,8 @@ async function proxy() {
 
 // ---------------------------------------------------------- master failover
 async function failover() {
-  const m = await bootMaster(18812);
-  const p = await boot(18812);
+  const m = await bootMaster(testPort(18812));
+  const p = await boot(testPort(18812));
   p.spawnedAt = Date.now() - 400; // boot() returns after the MCP handshake, ~when the watchdog was armed
   await p.waitStderr(/Forwarding commands to existing bridge/);
   const A = await plug(m, "Alpha");
@@ -295,7 +296,7 @@ async function failover() {
   const lt = await targets(p);
   check("after failover, list_targets shows both reconnected files", JSON.stringify(names(lt)) === '["Alpha","Beta"]', lt);
 
-  const q = await boot(18812);
+  const q = await boot(testPort(18812));
   await q.waitStderr(/Forwarding commands to existing bridge/);
   r = await exec(q, "Beta");
   check("a new process after failover proxies to the new master", r.result === "from Beta" && B2.received.length >= 1, r);
@@ -309,8 +310,8 @@ async function failover() {
 // Master dies while the proxy is idle (no call made): the 5 s watchdog claims
 // the port without any tool call.
 async function watchdog() {
-  const m = await bootMaster(18813);
-  const p = await boot(18813);
+  const m = await bootMaster(testPort(18813));
+  const p = await boot(testPort(18813));
   await p.waitStderr(/Forwarding commands to existing bridge/);
   await killAndWait(m);
   const t0 = Date.now();

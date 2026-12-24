@@ -17,7 +17,12 @@
      "durationMs": 0,
      "line": 2,
      "column": 7,
-     "at": "throw new Error('stop here');"
+     "at": "throw new Error('stop here');",
+     "created": [
+      "1:1"
+     ],
+     "modified": [],
+     "checkpointId": "cp_loyw3v28_1"
     }
    ]
   },
@@ -56,7 +61,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "FRAME",
       "name": "Half done",
       "visible": true,

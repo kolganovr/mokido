@@ -18,10 +18,8 @@ const runtime = src.slice(start, end);
 // --- stub Figma sandbox ----------------------------------------------------
 const pluginData = {};
 const NODE_REGISTRY = new Map();
-// Every node made through makeNode() shares this single prototype, mirroring
-// the real Plugin API where all nodes of comparable shape share one — this
-// is exactly what patchCreationMethodsOnPrototype() in the runtime relies on
-// to make clone()/createInstance() traceable by patching it once.
+// Every node made through makeNode() shares this prototype. Its methods are read-only, as in
+// Figma: the runtime cannot patch clone() / createInstance() in place.
 const nodeProto = {
   resize(w, h) { this.width = w; this.height = h; },
   appendChild(c) {
@@ -73,6 +71,9 @@ const nodeProto = {
     return this.findAll(n => !criteria.types || criteria.types.includes(n.type));
   }
 };
+for (const k of Object.keys(nodeProto)) {
+  if (typeof Object.getOwnPropertyDescriptor(nodeProto, k).value === "function") Object.defineProperty(nodeProto, k, { writable: false, configurable: false });
+}
 const findAllWithCriteriaCalls = [];
 function makeNode(type, name, extra) {
   const node = Object.assign(Object.create(nodeProto), {
@@ -116,14 +117,17 @@ const figma = {
     return clone(node);
   }
 };
+// Test setup only: replaces a read-only method on one node.
+function setMethod(node, name, value) { Object.defineProperty(node, name, { value, writable: true, configurable: true }); }
 const fontCalls = [];
 async function ensureFont(family, style) { fontCalls.push(family + "/" + style); }
 
 // --- load the runtime ------------------------------------------------------
-const load = new Function("figma", "ensureFont", runtime + "\n;return { createBridgeApi, enrichBridgeError, bridgeWrite, bridgeRead, createTrackingFigma, computeCaptureScale, parseStackFrames, calibrateFromProbeStack, locateErrorInCode, getAnonCalibration, sanitizeForTransfer, EXECUTE_PARAM_NAMES, beginCheckpoint };");
+const load = new Function("figma", "ensureFont", runtime + "\n;return { createBridgeApi, enrichBridgeError, bridgeWrite, bridgeRead, createTrackingFigma, computeCaptureScale, parseStackFrames, calibrateFromProbeStack, locateErrorInCode, getAnonCalibration, sanitizeForTransfer, EXECUTE_PARAM_NAMES, beginCheckpoint, findCreationCalls, trackCreationCalls, untrackCreationCalls, compileTracked };");
 const {
   createBridgeApi, enrichBridgeError, createTrackingFigma, computeCaptureScale,
-  parseStackFrames, calibrateFromProbeStack, locateErrorInCode, getAnonCalibration, sanitizeForTransfer, EXECUTE_PARAM_NAMES, beginCheckpoint
+  parseStackFrames, calibrateFromProbeStack, locateErrorInCode, getAnonCalibration, sanitizeForTransfer, EXECUTE_PARAM_NAMES, beginCheckpoint,
+  findCreationCalls, trackCreationCalls, untrackCreationCalls, compileTracked
 } = load(figma, ensureFont);
 
 let failures = 0;
@@ -252,6 +256,22 @@ console.log("\n== error codes: undefined value is not a lost scope (T-166) ==");
   }
 }
 
+// T-158: two failures that came back without a code.
+console.log("\n== error codes: FILL outside auto layout, Figma offline (T-158) ==");
+{
+  const codeOf = (msg) => enrichBridgeError(new Error(msg));
+  for (const msg of [
+    "in set_layoutSizingHorizontal: FILL can only be set on children of auto-layout frames",
+    "Error: in set_layoutSizingVertical: FILL can only be set on children of auto-layout frames"
+  ]) {
+    const out = codeOf(msg);
+    check("FILL_BEFORE_APPEND for: " + msg.slice(0, 48), out.code === "FILL_BEFORE_APPEND" && /appendChild/.test(out.hint) && /ABSOLUTE/.test(out.hint), out);
+  }
+  const net = codeOf("Unable to establish connection to Figma after 10 seconds");
+  check("FIGMA_NETWORK: Figma's own connection, not the bridge", net.code === "FIGMA_NETWORK" && /not the Mokido bridge/.test(net.hint) && /same script/.test(net.hint), net);
+  check("a hug resize keeps its code", codeOf("in set_width: Cannot resize").code === "AUTOLAYOUT_HUG_RESIZE");
+}
+
 console.log("\n== checkpoint journal: modification tracking & rollback ==");
 {
   const cp1 = bridge.checkpoint("No-op");
@@ -325,33 +345,125 @@ console.log("\n== checkpoint journal: creation tracking via createTrackingFigma(
     bridge.rollback("last").checkpoint_id === cpWrite.id);
 }
 
-console.log("\n== checkpoint journal: clone()/createInstance() tracking (Undo Last AI Action bug) ==");
+console.log("\n== checkpoint journal: clone()/createInstance() tracking ==");
 {
-  // These go through node.clone() / component.createInstance() — methods on
-  // the NODE, not on figma — which createTrackingFigma's wrapper never sees.
-  // Before patchCreationMethodsOnPrototype(), a checkpoint around either
-  // reported empty created[] even though a new node landed on the canvas,
-  // so Undo Last AI Action ran and genuinely removed nothing.
+  // Node methods are read-only (see nodeProto), so the calls are rewritten when a script is compiled.
+  const run = (code, ...args) => compileTracked(Function, ["bridge", "a", "b"], code)(bridge, ...args);
   const template = makeNode("FRAME", "Card Template");
   const master = figma.createComponent();
 
   const cp = bridge.checkpoint("Clone + instantiate");
-  const cloned = template.clone();
-  const instance = master.createInstance();
+  const [cloned, instance] = run("return [a.clone(), b.createInstance()];", template, master);
   const cpResult = cp.commit();
-
-  check("clone() during an open checkpoint is journaled",
-    cpResult.created.includes(cloned.id), cpResult);
-  check("createInstance() during an open checkpoint is journaled",
-    cpResult.created.includes(instance.id), cpResult);
+  check("clone() during an open checkpoint is journaled", cpResult.created.includes(cloned.id), cpResult);
+  check("createInstance() during an open checkpoint is journaled", cpResult.created.includes(instance.id), cpResult);
 
   const rollback = bridge.rollback(cp.id);
   check("rollback removes the cloned node", figma.getNodeById(cloned.id) === null, rollback);
   check("rollback removes the instantiated node", figma.getNodeById(instance.id) === null, rollback);
+  check("rollback leaves the originals", figma.getNodeById(template.id) === template && figma.getNodeById(master.id) === master);
 
-  const untrackedClone = template.clone(); // outside any open checkpoint
+  const untrackedClone = run("return a.clone();", template);
   check("clone() outside an open checkpoint is not journaled",
     !cpResult.created.includes(untrackedClone.id) && figma.getNodeById(untrackedClone.id) !== null);
+
+  // --- what counts as a created node
+  const cp2 = bridge.checkpoint("own clone()");
+  const own = run("const kit = { clone(n) { return n; } }; class Box { clone() { return new Box(); } } class Sub extends Box { clone() { return super.clone(); } }\n" +
+    "return [kit.clone(a), new Sub().clone() instanceof Box, a.clone.length];", template);
+  check("a clone() of the script's own object works and journals nothing", own[0] === template && own[1] === true && cp2.commit().created.length === 0, own);
+  const messageOf = (code, ...args) => { try { run(code, ...args); return "no error"; } catch (e) { return String(e.message); } };
+  const noFn = messageOf("return a.createInstance();", Object.assign(Object.create(null), { type: "FRAME" }));
+  check("an object without a prototype still fails as before", noFn !== "no error", noFn);
+  const plain = { id: "9:9", type: "FRAME", name: "Card" };
+  check("a missing method: 'is not a function', with the node named", messageOf("return a.createInstance();", plain) === 'node.createInstance is not a function (FRAME "Card")', messageOf("return a.createInstance();", plain));
+  check("...and gets the NOT_A_FUNCTION hint", enrichBridgeError(new Error(messageOf("a.createInstance()", plain))).code === "NOT_A_FUNCTION");
+  const undef = messageOf("return a.missing.clone();", {});
+  check("clone() of undefined: names clone, UNDEFINED_VALUE", /undefined/.test(undef) && /clone/.test(undef) && !/\$_c/.test(undef) && enrichBridgeError(new Error(undef)).code === "UNDEFINED_VALUE", undef);
+  check("a missing node with ?. is undefined, as before", run("return a?.clone();", null) === undefined);
+  const seen = []; for (const k in {}) seen.push(k);
+  check("nothing enumerable is added to objects", seen.length === 0 && JSON.stringify({}) === "{}" && Object.keys({}).length === 0);
+
+  // --- modules
+  const src = "// kit.clone(x) in a comment\nmodule.exports = { copy(n) { return n.clone(); }, frame() { return figma.createFrame(); } };";
+  bridge.define("cloner", src);
+  check("bridge.define stores the source as it was written", bridge.source("cloner") === src, bridge.source("cloner"));
+  const cp3 = bridge.checkpoint("module");
+  const viaModule = [bridge.require("cloner").copy(template).id, bridge.require("cloner").frame().id];
+  check("clone() and figma.create*() inside a module are journaled", JSON.stringify(cp3.commit().created) === JSON.stringify(viaModule));
+  run("function dup(n) { return n?.clone() || n . /* x */ clone() || n.createInstance(); }\nbridge.define('fromText', dup.toString() + '; module.exports = { dup };'); bridge.store.set('fnText', dup.toString());");
+  const wrote = "function dup(n) { return n?.clone() || n . /* x */ clone() || n.createInstance(); }";
+  check("a function saved through toString() is stored as it was written",
+    bridge.source("fromText") === wrote + "; module.exports = { dup };" && bridge.store.get("fnText") === wrote, bridge.source("fromText"));
+  const cp4 = bridge.checkpoint("module from text");
+  const dup = bridge.require("fromText").dup(template);
+  check("...and still works and is journaled", cp4.commit().created.join() === dup.id);
+  bridge.remove("cloner"); bridge.remove("fromText"); bridge.store.remove("fnText");
+}
+
+console.log("\n== clone tracking: the scanner ==");
+{
+  // [name, source, names of the calls found | null = source left alone]
+  const cases = [
+    ["plain call", "a.clone()", ["clone"]],
+    ["createInstance", "a.createInstance()", ["createInstance"]],
+    ["optional chaining", "a?.clone()", ["clone"]],
+    ["chain on new lines", "a\n  .clone()\n  .b\n  // why\n  . clone ( )", ["clone", "clone"]],
+    ["after a call and an index", "f(x).clone(); a[0].clone(); (a || b).clone()", ["clone", "clone", "clone"]],
+    ["double and single quotes", "'a.clone()'; \"b.clone()\"; 'it\\'s a.clone()'; 'line\\\n a.clone()'", []],
+    ["comments", "// a.clone()\n/* a.clone()\n a.clone() */ 1", []],
+    ["template text", "`a.clone() ${1} b.clone()`", []],
+    ["template expression", "`a.clone() ${b.clone()} c.clone()`", ["clone"]],
+    ["nested templates", "`${ { x: `${a.clone()} q.clone()` }.x } z.clone()` + c.clone()", ["clone", "clone"]],
+    ["escaped template", "`\\${a.clone()} \\` b.clone()`", []],
+    ["regular expressions", "/a.clone()/.test(x); s.replace(/[/'\"]a.clone(/g, ''); return /.clone()/", []],
+    ["regex after if (...)", "if (x) /'.clone()/.test(y); a.clone()", ["clone"]],
+    ["regex after an operator", "x = /\"/; y && /`/.test(z); [/'/, /\\//]; a.clone()", ["clone"]],
+    ["division", "x = a / 2 / b.clone(); y = f(x) / 2; z = q[1] / 3 / 1.5 / .5e3; n++ / 2; o.in / 2 / a.clone()", ["clone", "clone"]],
+    ["a word in a property", "a.clone; a.clones(); a.reclone(); clone(); aclone.x()", []],
+    ["spread of a local function", "[...clone(a)]", []],
+    ["own methods", "class A { clone() {} } ({ clone() {}, x: 1 })", []],
+    ["super.clone()", "class A extends B { clone() { return super.clone(); } }", []],
+    ["new x.clone()", "new kit.clone(); new (kit).clone(); new Foo; a.clone(); new Foo\na.b.clone()", ["clone", "clone", "clone"]],
+    ["the word new in a comment", "f() // a new row\nrows.clone()", ["clone"]],
+    ["ternary with a number", "x ?.5 : a.clone()", ["clone"]],
+    ["hex, exponents, separators", "0xE.clone; 1e+3; 1_000; 10n; a.clone()", ["clone"]],
+    ["non-latin names", "\u0443\u0437\u0435\u043b.clone()", ["clone"]],
+    ["optional call is a known gap", "a.clone?.()", []],
+    ["regex or division after }: unsure", "function f() {}\n/'/.test(a.clone())", null],
+    ["unterminated string", "'a.clone()", null],
+    ["unterminated comment", "a.clone() /* ", null],
+    ["unterminated template", "`a ${b.clone()", null],
+    ["unbalanced brackets", "a.clone())", null],
+    ["html-like comment", "x <!-- a.clone()\n", null],
+    ["unicode escape in a name", "a.\\u0063lone(); a.clone()", null]
+  ];
+  for (const [name, code, want] of cases) {
+    const got = findCreationCalls(code);
+    check("scanner: " + name, JSON.stringify(got && got.map(h => h.name)) === JSON.stringify(want), got);
+    const out = trackCreationCalls(code);
+    check("rewrite: " + name + " keeps length, lines and is reversible",
+      out.length === code.length && out.split("\n").length === code.split("\n").length &&
+      (want && want.length ? out !== code : out === code) && untrackCreationCalls(out) === code, out);
+  }
+  check("a script that uses the parameter names is left alone", trackCreationCalls("let $_c = a.clone()") === "let $_c = a.clone()");
+  check("a script that compiles text itself is left alone", trackCreationCalls("new Function('n', f); a.clone()") === "new Function('n', f); a.clone()");
+  let msg = "";
+  try { compileTracked(Function, [], "let x = a\n.clone(); let x = 1;"); } catch (e) { msg = e.name; }
+  check("syntax errors come from the original source", msg === "SyntaxError");
+
+  // The plugin's own source is a good corpus: whatever is found must still compile, and reverse exactly.
+  let files = 0, found = 0;
+  const dirs = [path.join(ROOT, "figma-plugin-src"), path.join(ROOT, "figma", "lib"), path.join(ROOT, "tests"), path.join(ROOT, "tests", "helpers")];
+  for (const dir of dirs) for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".js"))) {
+    const text = fs.readFileSync(path.join(dir, f), "utf8");
+    const hits = findCreationCalls(text);
+    if (!hits) continue;
+    files++; found += hits.length;
+    const wrong = hits.filter(h => text.slice(h.at, h.at + h.name.length) !== h.name || text.slice(h.dot, h.dot + (h.optional ? 2 : 1)) !== (h.optional ? "?." : "."));
+    if (wrong.length) check("corpus: " + f, false, wrong);
+  }
+  check("corpus: most of this repository's sources are read to the end", files >= 60 && found > 0, { files, found });
 }
 
 console.log("\n== capture scale (max_px budget) ==");
@@ -816,7 +928,7 @@ console.log("\n== find: text search ==");
   figma.skipInvisibleInstanceChildren = false;
 
   const boom = makeNode("FRAME", "Boom");
-  boom.findAllWithCriteria = () => { throw new Error("scan failed"); };
+  setMethod(boom, "findAllWithCriteria", () => { throw new Error("scan failed"); });
   threw = "";
   try { api.find("x", { root: boom.id, type: "TEXT" }); } catch (e) { threw = e.message; }
   check("find: flag restored in finally even when the scan throws", threw === "scan failed" && figma.skipInvisibleInstanceChildren === false, threw);
@@ -828,7 +940,7 @@ console.log("\n== find: text search ==");
   check("find: type filter uses findAllWithCriteria", findAllWithCriteriaCalls.length === 1 && findAllWithCriteriaCalls[0].criteria.types.join() === "RECTANGLE");
 
   const legacy = makeNode("FRAME", "Legacy");
-  legacy.findAllWithCriteria = undefined;
+  setMethod(legacy, "findAllWithCriteria", undefined);
   legacy.appendChild(makeNode("TEXT", "T", { characters: "sign in" }));
   check("find: falls back to findAll when findAllWithCriteria is missing", api.find("sign", { root: legacy.id, text: true }).length === 1);
 }
@@ -1047,11 +1159,46 @@ console.log("\n== replaceWithInstance ==");
     check("replace: INSTANCE source uses its main component", inst3.mainComponent === v1);
 
     const auto = makeNode("FRAME", "Auto", { layoutMode: "VERTICAL" });
-    const ph3 = makeNode("RECTANGLE", "P3", { x: 7, y: 8, layoutSizingHorizontal: "FILL", layoutSizingVertical: "HUG", layoutAlign: "STRETCH", layoutGrow: 1, layoutPositioning: "AUTO" });
+    const ph3 = makeNode("RECTANGLE", "P3", { x: 7, y: 8, layoutSizingHorizontal: "FILL", layoutSizingVertical: "FILL", layoutAlign: "STRETCH", layoutGrow: 1, layoutPositioning: "AUTO" });
     auto.appendChild(makeNode("RECTANGLE", "first")); auto.appendChild(ph3);
     const inst4 = await api.replaceWithInstance(ph3, v1.id, {});
-    check("replace: AutoLayout parent -> sizing/align/grow copied, no x/y", inst4.layoutSizingHorizontal === "FILL" && inst4.layoutSizingVertical === "HUG" && inst4.layoutAlign === "STRETCH" && inst4.layoutGrow === 1 && inst4.x === undefined && auto.children[1] === inst4, inst4);
+    check("replace: AutoLayout parent -> FILL/align/grow copied, no x/y", inst4.layoutSizingHorizontal === "FILL" && inst4.layoutSizingVertical === "FILL" && inst4.layoutAlign === "STRETCH" && inst4.layoutGrow === 1 && inst4.x === undefined && auto.children[1] === inst4, inst4);
     check("replace: string id component is resolved", inst4.mainComponent === v1);
+
+    // T-127: a sketch that hugs its content says nothing about the component's size.
+    // Figma refits the instance as soon as an axis becomes HUG, and an axis set to
+    // FIXED stops following a longer label.
+    const sized = (own, w, h) => {
+      const main = makeNode("COMPONENT", "Sized", { width: w, height: h });
+      setMethod(main, "createInstance", () => {
+        const inst = makeNode("INSTANCE", "Sized", { mainComponent: main, width: w, height: h });
+        const axis = { layoutSizingHorizontal: [own[0], "width", 64], layoutSizingVertical: [own[1], "height", 19] };
+        Object.keys(axis).forEach(k => {
+          let value = axis[k][0];
+          Object.defineProperty(inst, k, { enumerable: true, configurable: true, get: () => value, set: (v) => {
+            if (v === "HUG" && value !== "HUG") inst[axis[k][1]] = axis[k][2];
+            value = v;
+          } });
+        });
+        return inst;
+      });
+      return main;
+    };
+    const button = sized(["FIXED", "FIXED"], 312, 48);
+    const chip = sized(["HUG", "HUG"], 80, 32);
+    const slot = async (sizing, comp, opts) => {
+      const p = makeNode("FRAME", "Sketch", { layoutMode: "HORIZONTAL", width: 200, height: 19, layoutSizingHorizontal: sizing[0], layoutSizingVertical: sizing[1] });
+      auto.appendChild(p);
+      return api.replaceWithInstance(p, comp, opts);
+    };
+    const hugged = await slot(["HUG", "HUG"], button);
+    check("replace: a hugging sketch leaves the component's 312x48", hugged.width === 312 && hugged.height === 48 && hugged.layoutSizingHorizontal === "FIXED" && hugged.layoutSizingVertical === "FIXED", [hugged.width, hugged.height]);
+    const filled = await slot(["FILL", "HUG"], button);
+    check("replace: FILL is the slot's and still carries over, HUG on the other axis does not", filled.layoutSizingHorizontal === "FILL" && filled.layoutSizingVertical === "FIXED" && filled.height === 48, [filled.layoutSizingHorizontal, filled.height]);
+    const fixed = await slot(["FIXED", "FIXED"], chip);
+    check("replace: a fixed sketch does not freeze a hugging component", fixed.layoutSizingHorizontal === "HUG" && fixed.layoutSizingVertical === "HUG" && fixed.width === 80, fixed.layoutSizingHorizontal);
+    const kept = await slot(["HUG", "HUG"], button, { keepSize: true });
+    check("replace: keepSize still takes the sketch's size", kept.width === 200 && kept.height === 19, [kept.width, kept.height]);
 
     const nested = makeNode("INSTANCE", "Outer");
     const inside = makeNode("RECTANGLE", "Inside");
@@ -1068,7 +1215,17 @@ console.log("\n== replaceWithInstance ==");
     const cpj = api.checkpoint("replace");
     const ph5 = makeNode("RECTANGLE", "P5"); host.appendChild(ph5);
     const inst5 = await api.replaceWithInstance(ph5, set, {});
-    check("replace: the new instance is journaled by the checkpoint", cpj.commit().created.includes(inst5.id));
+    check("replace: rollback cannot bring the original back, so the instance is not journaled", !cpj.commit().created.includes(inst5.id));
+
+    const cpk = api.checkpoint("replace, original stays");
+    const ph6 = makeNode("RECTANGLE", "P6"); host.appendChild(ph6);
+    const inst6 = await api.replaceWithInstance(ph6, set, { remove: false });
+    check("replace: with remove:false the instance is journaled", cpk.commit().created.includes(inst6.id));
+
+    const cpl = api.checkpoint("replace own placeholder");
+    const ph7 = createTrackingFigma().createRectangle(); host.appendChild(ph7);
+    const inst7 = await api.replaceWithInstance(ph7, set, {});
+    check("replace: a placeholder made in the same checkpoint: the instance is journaled", cpl.commit().created.includes(inst7.id));
   })();
   inspectDone = inspectDone.then(() => done);
 }
@@ -1155,15 +1312,15 @@ console.log("\n== macro boundaries (T-088) ==");
   {
     const calls = [];
     const sec = makeNode("SECTION", "SecRwc", { x: 0, y: 0 });
-    sec.resizeWithoutConstraints = (w, h) => calls.push("rwc " + w + "x" + h);
-    sec.resize = (w, h) => calls.push("resize " + w + "x" + h);
+    setMethod(sec, "resizeWithoutConstraints", (w, h) => calls.push("rwc " + w + "x" + h));
+    setMethod(sec, "resize", (w, h) => calls.push("resize " + w + "x" + h));
     sec.appendChild(makeNode("FRAME", "k", { x: 0, y: 0, width: 20, height: 30 })); page.appendChild(sec);
     api.fitSection(sec, { padding: 5 });
     check("fitSection: uses resizeWithoutConstraints when the node has it", calls.join() === "rwc 30x40", calls);
     const calls2 = [];
     const fr = makeNode("FRAME", "FrNoRwc", { x: 0, y: 0 });
-    fr.resizeWithoutConstraints = undefined;
-    fr.resize = (w, h) => calls2.push("resize " + w + "x" + h);
+    setMethod(fr, "resizeWithoutConstraints", undefined);
+    setMethod(fr, "resize", (w, h) => calls2.push("resize " + w + "x" + h));
     fr.appendChild(makeNode("FRAME", "k", { x: 0, y: 0, width: 20, height: 30 })); page.appendChild(fr);
     api.fitSection(fr, { padding: 5 });
     check("fitSection: falls back to resize without resizeWithoutConstraints", calls2.join() === "resize 30x40", calls2);

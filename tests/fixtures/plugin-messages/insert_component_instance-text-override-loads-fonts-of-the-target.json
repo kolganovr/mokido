@@ -19,7 +19,7 @@
      "success": true,
      "description": "Insert Component \"Fancy\"",
      "result": {
-      "instanceId": "1:17",
+      "instanceId": "1:5",
       "name": "Fancy",
       "masterComponentId": "1:1",
       "masterName": "Fancy",
@@ -30,11 +30,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Fancy",
-     "targetId": "1:17",
+     "targetId": "1:5",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:17",
-      "1:17"
+      "1:5"
      ],
      "modified": [],
      "warnings": [],
@@ -136,7 +135,7 @@
       ]
      },
      {
-      "id": "1:17",
+      "id": "1:5",
       "type": "INSTANCE",
       "name": "Fancy",
       "visible": true,
@@ -160,7 +159,7 @@
       "mainComponent": "1:1",
       "children": [
        {
-        "id": "1:18",
+        "id": "1:6",
         "type": "TEXT",
         "name": "Plain",
         "visible": true,
@@ -183,7 +182,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:19",
+        "id": "1:7",
         "type": "TEXT",
         "name": "Mixed",
         "visible": true,
@@ -203,7 +202,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:20",
+        "id": "1:8",
         "type": "TEXT",
         "name": "Old",
         "visible": true,
@@ -226,14 +225,14 @@
      }
     ],
     "selection": [
-     "1:17"
+     "1:5"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:17"
+    "1:5"
    ]
   ],
   "notifies": [

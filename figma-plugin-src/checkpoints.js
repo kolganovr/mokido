@@ -6,7 +6,6 @@ let activeCheckpoint = null;
 let checkpointSeq = 0;
 
 function beginCheckpoint(label) {
-  ensureCloneTrackingInstalled();
   checkpointSeq += 1;
   const cp = {
     id: "cp_" + Date.now().toString(36) + "_" + checkpointSeq,
@@ -88,7 +87,7 @@ function holdsForeignContent(cp, node) {
 // they build nodes directly rather than through the tracked sandbox Proxy) to
 // register what they made with whatever checkpoint the caller opened around them.
 function recordCreated(node) {
-  if (activeCheckpoint && node && node.id) activeCheckpoint.created.push(node.id);
+  if (activeCheckpoint && node && node.id && !activeCheckpoint.created.includes(node.id)) activeCheckpoint.created.push(node.id);
   return node;
 }
 
@@ -184,98 +183,7 @@ const TRACKED_CREATORS = new Set([
   "group", "flatten", "union", "subtract", "intersect", "exclude", "combineAsVariants"
 ]);
 
-// clone() and createInstance() are METHODS ON A NODE, not on `figma` itself —
-// "duplicate this template" and "instantiate that component" (the two most
-// common ways AI-authored figma_execute_code actually "creates a card") both
-// go through here, completely bypassing createTrackingFigma's wrapper above,
-// which only ever sees figma.create*() factory calls. A checkpoint around
-// either pattern silently recorded nothing, so Undo Last AI Action ran and
-// reported "removed 0, restored 0" even though a node was genuinely added.
-//
-// Node prototypes are shared per node type for the whole plugin session, so
-// patching a type's prototype once — reached via a throwaway node created
-// and removed before any real checkpoint exists — makes clone()/
-// createInstance() traceable everywhere afterward, regardless of how the
-// caller obtained the node reference (getNodeById, findOne, selection, ...).
-const PATCHED_CLONE_PROTOS = new WeakSet();
-function patchCreationMethodsOnPrototype(node) {
-  if (!node) return;
-  const proto = Object.getPrototypeOf(node);
-  if (!proto || PATCHED_CLONE_PROTOS.has(proto)) return;
-  PATCHED_CLONE_PROTOS.add(proto);
-
-  for (const methodName of ["clone", "createInstance"]) {
-    const original = proto[methodName];
-    if (typeof original !== "function") continue;
-    proto[methodName] = function (...args) {
-      const result = original.apply(this, args);
-      if (activeCheckpoint && result && typeof result === "object" && typeof result.id === "string") {
-        activeCheckpoint.created.push(result.id);
-      }
-      return result;
-    };
-  }
-}
-
-let cloneTrackingInstalled = false;
-function ensureCloneTrackingInstalled() {
-  if (cloneTrackingInstalled) return;
-  cloneTrackingInstalled = true;
-
-  // Runs with no checkpoint open (this is called once, before the first ever
-  // beginCheckpoint()), so nothing here is journaled — each throwaway node
-  // exists only long enough to read+patch its prototype, then is removed
-  // immediately. Each factory is independent: one missing/renamed method on
-  // a future Plugin API must not stop the others from getting patched.
-  const makeAndPatch = (factory) => {
-    let node = null;
-    try {
-      node = factory();
-      patchCreationMethodsOnPrototype(node);
-    } catch (e) {
-      // best-effort — a Plugin API surface change here must never block real checkpoints
-    } finally {
-      try { if (node && !node.removed) node.remove(); } catch (e) {}
-    }
-    return node;
-  };
-
-  makeAndPatch(() => figma.createRectangle());
-  makeAndPatch(() => figma.createEllipse());
-  makeAndPatch(() => figma.createText());
-  makeAndPatch(() => figma.createVector());
-  makeAndPatch(() => figma.createLine());
-  makeAndPatch(() => figma.createStar());
-  makeAndPatch(() => figma.createPolygon());
-
-  // Frame, component and instance are handled by hand: the instance needs a
-  // live (not-yet-removed) component to instantiate from, and the group
-  // needs a live rectangle to hold — makeAndPatch's immediate-removal
-  // wouldn't leave either in a usable state for the next step.
-  let frame = null, component = null, instance = null, rectForGroup = null, group = null;
-  try {
-    frame = figma.createFrame();
-    patchCreationMethodsOnPrototype(frame);
-
-    component = figma.createComponent();
-    patchCreationMethodsOnPrototype(component);
-
-    instance = component.createInstance();
-    patchCreationMethodsOnPrototype(instance);
-
-    rectForGroup = figma.createRectangle();
-    group = figma.group([rectForGroup], figma.currentPage);
-    patchCreationMethodsOnPrototype(group);
-  } catch (e) {
-    // best-effort — see above
-  } finally {
-    try { if (frame && !frame.removed) frame.remove(); } catch (e) {}
-    try { if (instance && !instance.removed) instance.remove(); } catch (e) {}
-    try { if (component && !component.removed) component.remove(); } catch (e) {}
-    // group.remove() also removes rectForGroup, which it still owns.
-    try { if (group && !group.removed) group.remove(); } catch (e) {}
-  }
-}
+// clone() and createInstance() are methods of a node, not of `figma`: see clone-tracking.js.
 
 // Wraps creator functions during an open checkpoint so creations are journaled,
 // while all property lookups (currentPage, viewport, root, etc.) delegate

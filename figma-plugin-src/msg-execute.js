@@ -96,7 +96,7 @@ async function onExecute(msg) {
     // No wrapper newline/indent: keeps reported error line numbers aligned
     // with the code the agent actually sent.
     const bridgeApi = createBridgeApi();
-    const fn = new AsyncFunction(...EXECUTE_PARAM_NAMES, code);
+    const fn = compileTracked(AsyncFunction, EXECUTE_PARAM_NAMES, code);
 
     const result = await fn(
       trackingFigma, ensureFont, notifyCanvas, logToUi,
@@ -207,7 +207,8 @@ async function onExecute(msg) {
     }
   } catch (err) {
     // Whatever was changed before the throw is still on the canvas: rollback-eligible, one undo step.
-    commitUndoIfWrote(cp.commit());
+    const left = cp.commit();
+    commitUndoIfWrote(left);
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}
@@ -231,6 +232,15 @@ async function onExecute(msg) {
       startTime: startTime
     };
     if (loc) { failure.line = loc.line; failure.column = loc.column; failure.at = loc.at; }
+    // The ids the agent needs to finish or undo a half-done script, minus what it removed itself.
+    const onCanvas = (nid) => { try { const n = figma.getNodeById(nid); return !!n && !n.removed; } catch (e) { return false; } };
+    const created = left.created.filter(onCanvas);
+    const modified = left.modified.filter(onCanvas);
+    if (created.length || modified.length) {
+      failure.created = created;
+      failure.modified = modified;
+      failure.checkpointId = left.checkpoint_id;
+    }
     figma.ui.postMessage(failure);
   }
 }

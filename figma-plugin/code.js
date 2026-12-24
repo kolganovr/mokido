@@ -140,7 +140,7 @@ function chunkByUtf8Bytes(str, maxBytes) {
 }
 
 function bridgeWrite(key, value) {
-  const str = String(value == null ? "" : value);
+  const str = untrackCreationCalls(String(value == null ? "" : value));
   const full = BRIDGE_KEY + key;
   // wipe any previous chunk tail before rewriting
   const prev = parseInt(figma.root.getPluginData(full + ":n") || "0", 10);
@@ -193,9 +193,9 @@ function bridgeCompile(name, source, bridgeApi) {
   // `source` are real declarations here, unlike anything declared via eval().
   let factory;
   try {
-    factory = new Function(
-      "exports", "module", "figma", "ensureFont", "bridge",
-      source + "\n;return module.exports;"
+    factory = compileTracked(
+      Function, ["exports", "module", "figma", "ensureFont", "bridge"],
+      untrackCreationCalls(source) + "\n;return module.exports;"
     );
   } catch (err) {
     throw new Error(
@@ -205,7 +205,7 @@ function bridgeCompile(name, source, bridgeApi) {
     );
   }
   const mod = { exports: {} };
-  const exported = factory(mod.exports, mod, figma, ensureFont, bridgeApi);
+  const exported = factory(mod.exports, mod, createTrackingFigma(), ensureFont, bridgeApi);
   const empty = !exported ||
     (typeof exported !== "function" &&
      (typeof exported !== "object" || Object.keys(exported).length === 0));
@@ -226,7 +226,6 @@ let activeCheckpoint = null;
 let checkpointSeq = 0;
 
 function beginCheckpoint(label) {
-  ensureCloneTrackingInstalled();
   checkpointSeq += 1;
   const cp = {
     id: "cp_" + Date.now().toString(36) + "_" + checkpointSeq,
@@ -308,7 +307,7 @@ function holdsForeignContent(cp, node) {
 // they build nodes directly rather than through the tracked sandbox Proxy) to
 // register what they made with whatever checkpoint the caller opened around them.
 function recordCreated(node) {
-  if (activeCheckpoint && node && node.id) activeCheckpoint.created.push(node.id);
+  if (activeCheckpoint && node && node.id && !activeCheckpoint.created.includes(node.id)) activeCheckpoint.created.push(node.id);
   return node;
 }
 
@@ -404,98 +403,7 @@ const TRACKED_CREATORS = new Set([
   "group", "flatten", "union", "subtract", "intersect", "exclude", "combineAsVariants"
 ]);
 
-// clone() and createInstance() are METHODS ON A NODE, not on `figma` itself —
-// "duplicate this template" and "instantiate that component" (the two most
-// common ways AI-authored figma_execute_code actually "creates a card") both
-// go through here, completely bypassing createTrackingFigma's wrapper above,
-// which only ever sees figma.create*() factory calls. A checkpoint around
-// either pattern silently recorded nothing, so Undo Last AI Action ran and
-// reported "removed 0, restored 0" even though a node was genuinely added.
-//
-// Node prototypes are shared per node type for the whole plugin session, so
-// patching a type's prototype once — reached via a throwaway node created
-// and removed before any real checkpoint exists — makes clone()/
-// createInstance() traceable everywhere afterward, regardless of how the
-// caller obtained the node reference (getNodeById, findOne, selection, ...).
-const PATCHED_CLONE_PROTOS = new WeakSet();
-function patchCreationMethodsOnPrototype(node) {
-  if (!node) return;
-  const proto = Object.getPrototypeOf(node);
-  if (!proto || PATCHED_CLONE_PROTOS.has(proto)) return;
-  PATCHED_CLONE_PROTOS.add(proto);
-
-  for (const methodName of ["clone", "createInstance"]) {
-    const original = proto[methodName];
-    if (typeof original !== "function") continue;
-    proto[methodName] = function (...args) {
-      const result = original.apply(this, args);
-      if (activeCheckpoint && result && typeof result === "object" && typeof result.id === "string") {
-        activeCheckpoint.created.push(result.id);
-      }
-      return result;
-    };
-  }
-}
-
-let cloneTrackingInstalled = false;
-function ensureCloneTrackingInstalled() {
-  if (cloneTrackingInstalled) return;
-  cloneTrackingInstalled = true;
-
-  // Runs with no checkpoint open (this is called once, before the first ever
-  // beginCheckpoint()), so nothing here is journaled — each throwaway node
-  // exists only long enough to read+patch its prototype, then is removed
-  // immediately. Each factory is independent: one missing/renamed method on
-  // a future Plugin API must not stop the others from getting patched.
-  const makeAndPatch = (factory) => {
-    let node = null;
-    try {
-      node = factory();
-      patchCreationMethodsOnPrototype(node);
-    } catch (e) {
-      // best-effort — a Plugin API surface change here must never block real checkpoints
-    } finally {
-      try { if (node && !node.removed) node.remove(); } catch (e) {}
-    }
-    return node;
-  };
-
-  makeAndPatch(() => figma.createRectangle());
-  makeAndPatch(() => figma.createEllipse());
-  makeAndPatch(() => figma.createText());
-  makeAndPatch(() => figma.createVector());
-  makeAndPatch(() => figma.createLine());
-  makeAndPatch(() => figma.createStar());
-  makeAndPatch(() => figma.createPolygon());
-
-  // Frame, component and instance are handled by hand: the instance needs a
-  // live (not-yet-removed) component to instantiate from, and the group
-  // needs a live rectangle to hold — makeAndPatch's immediate-removal
-  // wouldn't leave either in a usable state for the next step.
-  let frame = null, component = null, instance = null, rectForGroup = null, group = null;
-  try {
-    frame = figma.createFrame();
-    patchCreationMethodsOnPrototype(frame);
-
-    component = figma.createComponent();
-    patchCreationMethodsOnPrototype(component);
-
-    instance = component.createInstance();
-    patchCreationMethodsOnPrototype(instance);
-
-    rectForGroup = figma.createRectangle();
-    group = figma.group([rectForGroup], figma.currentPage);
-    patchCreationMethodsOnPrototype(group);
-  } catch (e) {
-    // best-effort — see above
-  } finally {
-    try { if (frame && !frame.removed) frame.remove(); } catch (e) {}
-    try { if (instance && !instance.removed) instance.remove(); } catch (e) {}
-    try { if (component && !component.removed) component.remove(); } catch (e) {}
-    // group.remove() also removes rectForGroup, which it still owns.
-    try { if (group && !group.removed) group.remove(); } catch (e) {}
-  }
-}
+// clone() and createInstance() are methods of a node, not of `figma`: see clone-tracking.js.
 
 // Wraps creator functions during an open checkpoint so creations are journaled,
 // while all property lookups (currentPage, viewport, root, etc.) delegate
@@ -533,6 +441,256 @@ function createTrackingFigma() {
   } catch (e) {
     return figma;
   }
+}
+
+// ==========================================================================
+// clone() / createInstance() tracking
+// --------------------------------------------------------------------------
+// createTrackingFigma() sees figma.create*() calls only. clone() and createInstance() are
+// methods of a NODE, and in Figma node methods are read-only, node objects are not extensible:
+// nothing can be patched in place. What does work is a method on Object.prototype (nodes
+// inherit from it) under a Symbol key, invisible to for-in, Object.keys and JSON. So before
+// a script or a bridge.define module is compiled, its calls
+//     node.clone(              ->  node[$_c ](
+//     node?.clone(             ->  node?.[$_c](
+//     comp.createInstance(     ->  comp[$_i          ](
+// are rewritten to go through that method: it calls the real one and journals the new node.
+// The replacement has the length of the original, so line numbers in errors stay right and
+// columns point into the same call.
+// Only code is touched, never strings, comments, template text or regular expressions; when
+// the scanner is not sure about anything, the whole source runs untouched (and untracked).
+// Known gaps: node["clone"](), node.clone?.(), const { clone } = node.
+// ==========================================================================
+const CREATION_PARAMS = ["$_c", "$_i"];
+const CREATION_KEYS = { clone: Symbol("clone"), createInstance: Symbol("createInstance") };
+const CREATION_CALL = {
+  clone: { plain: "$_c ]", optional: "[$_c]" },
+  createInstance: { plain: "$_i          ]", optional: "[$_i         ]" }
+};
+
+function isNodeLike(v) {
+  return !!v && typeof v === "object" && typeof v.id === "string" && typeof v.type === "string";
+}
+
+let creationKeysReady = null;
+function installCreationKeys() {
+  if (creationKeysReady !== null) return creationKeysReady;
+  try {
+    for (const name of Object.keys(CREATION_KEYS)) {
+      Object.defineProperty(Object.prototype, CREATION_KEYS[name], {
+        enumerable: false, configurable: true, writable: true,
+        value: function (...args) {
+          const method = this[name];
+          if (typeof method !== "function") {
+            const what = isNodeLike(this) ? " (" + this.type + " \"" + this.name + "\")" : "";
+            throw new TypeError("node." + name + " is not a function" + what);
+          }
+          const made = method.apply(this, args);
+          // Any object may have a clone() of its own: only a node that came out of a node counts.
+          if (isNodeLike(this) && isNodeLike(made) && made.id !== this.id) recordCreated(made);
+          return made;
+        }
+      });
+    }
+    creationKeysReady = true;
+  } catch (e) {
+    creationKeysReady = false; // a frozen Object.prototype: scripts run as they are, untracked
+  }
+  return creationKeysReady;
+}
+
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "case", "in", "delete", "void", "throw", "new", "else", "do", "instanceof", "await"]);
+const REGEX_AFTER_PAREN = new Set(["if", "while", "for", "with"]);
+const CREATION_WS = /\s/;
+const CREATION_WORD_START = /[A-Za-z_$\u0080-\uffff]/;
+const CREATION_WORD = /[\w$\u0080-\uffff]*/y;
+const CREATION_NUMBER = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/y;
+
+// Finds the calls in `code`. Returns [{ at, name, optional, dot }] (at = the method name, dot = the
+// "." before it), or null when the source cannot be read with certainty.
+function findCreationCalls(code) {
+  const hits = [];
+  const open = [];          // brackets: "{", "[", "${", "(" or "(re" (a "/" after its ")" starts a regex)
+  const len = code.length;
+  let p1 = null, p2 = null, p3 = null; // last three tokens: { t: word|num|str|re|punct, v, at }
+  let i = 0;
+  let inNew = false;        // inside the "a.b.c" of "new a.b.c("
+  const isDot = (tok) => !!tok && tok.t === "punct" && (tok.v === "." || tok.v === "?.");
+  const push = (t, v, at) => {
+    if (t === "word" && !isDot(p1)) inNew = v === "new" || (inNew && p1.v === "new");
+    else if (t !== "word" && v !== ".") inNew = false;
+    p3 = p2; p2 = p1; p1 = { t, v, at };
+  };
+
+  // From just after "`" or the "}" that closes "${": to after the closing "`" (true), or
+  // into the next "${" (false); null = unterminated.
+  const template = () => {
+    while (i < len) {
+      const c = code[i];
+      if (c === "\\") i += 2;
+      else if (c === "`") { i++; return true; }
+      else if (c === "$" && code[i + 1] === "{") { i += 2; open.push("${"); return false; }
+      else i++;
+    }
+    return null;
+  };
+  const afterTemplate = (closed, at) => {
+    if (closed === null) return false;
+    if (closed) push("str", "`", at); else push("punct", "${", at);
+    return true;
+  };
+
+  while (i < len) {
+    const c = code[i];
+    const at = i;
+    if (CREATION_WS.test(c)) { i++; continue; }
+    if (c === "/" && code[i + 1] === "/") {
+      while (i < len && !/[\n\r\u2028\u2029]/.test(code[i])) i++;
+      continue;
+    }
+    if (c === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) return null;
+      i = end + 2;
+      continue;
+    }
+    if (c === "<" && code.startsWith("<!--", i)) return null;                 // a comment in sloppy scripts
+    if (c === "-" && code.startsWith("-->", i)) return null;
+    if (CREATION_WORD_START.test(c)) {
+      CREATION_WORD.lastIndex = i;
+      const v = CREATION_WORD.exec(code)[0];
+      i += v.length;
+      push("word", v, at);
+      continue;
+    }
+    if (/\d/.test(c) || (c === "." && /\d/.test(code[i + 1] || ""))) {
+      CREATION_NUMBER.lastIndex = i;
+      i += CREATION_NUMBER.exec(code)[0].length;
+      push("num", "0", at);
+      continue;
+    }
+    if (c === "\"" || c === "'") {
+      i++;
+      while (i < len && code[i] !== c) {
+        if (code[i] === "\n" || code[i] === "\r") return null;
+        if (code[i] === "\\") i += code[i + 1] === "\r" && code[i + 2] === "\n" ? 3 : 2;
+        else i++;
+      }
+      if (i >= len) return null;
+      i++;
+      push("str", c, at);
+      continue;
+    }
+    if (c === "`") {
+      i++;
+      if (!afterTemplate(template(), at)) return null;
+      continue;
+    }
+    if (c === "/") {
+      let regex;
+      if (!p1) regex = true;
+      else if (p1.t === "num" || p1.t === "str" || p1.t === "re") regex = false;
+      else if (p1.t === "word") {
+        if (isDot(p2)) regex = false;
+        else if (p1.v === "of" || p1.v === "yield") return null;              // a keyword or a name
+        else regex = REGEX_AFTER_WORD.has(p1.v);
+      }
+      else if (p1.v === "}") return null;                                     // a block or an object
+      else if (p1.v === ")" || p1.v === "]" || p1.v === "++" || p1.v === "--") regex = false;
+      else regex = true;                                                      // operators, "(", ")re"
+      if (!regex) { i += code[i + 1] === "=" ? 2 : 1; push("punct", "/", at); continue; }
+      let inClass = false;
+      for (i++; ; i++) {
+        if (i >= len || code[i] === "\n" || code[i] === "\r") return null;
+        if (code[i] === "\\") i++;
+        else if (code[i] === "[") inClass = true;
+        else if (code[i] === "]") inClass = false;
+        else if (code[i] === "/" && !inClass) break;
+      }
+      i++;
+      CREATION_WORD.lastIndex = i;
+      i += CREATION_WORD.exec(code)[0].length;
+      push("re", "/", at);
+      continue;
+    }
+    if (c === "\\" || c === "@") return null;                                 // escaped names, decorators
+
+    if (c === "(") {
+      // name( after a dot: the call we are looking for, unless it is super.clone( (the
+      // key is not on the parent class) or new x.clone( (it constructs).
+      if (p1 && p1.t === "word" && Object.prototype.hasOwnProperty.call(CREATION_CALL, p1.v) && isDot(p2)) {
+        const isSuper = p3 && p3.t === "word" && p3.v === "super";
+        if (!isSuper && !inNew) {
+          hits.push({ at: p1.at, name: p1.v, optional: p2.v === "?.", dot: p2.at });
+        }
+      }
+      open.push(p1 && p1.t === "word" && REGEX_AFTER_PAREN.has(p1.v) && !isDot(p2) ||
+        (p1 && p1.t === "word" && p1.v === "await" && p2 && p2.t === "word" && p2.v === "for") ? "(re" : "(");
+      i++; push("punct", "(", at);
+      continue;
+    }
+    if (c === "[" || c === "{") { open.push(c); i++; push("punct", c, at); continue; }
+    if (c === ")" || c === "]" || c === "}") {
+      const top = open.pop();
+      i++;
+      if (c === "}" && top === "${") {
+        if (!afterTemplate(template(), at)) return null;
+        continue;
+      }
+      const pairs = c === ")" ? top === "(" || top === "(re" : c === "]" ? top === "[" : top === "{";
+      if (!pairs) return null;
+      push("punct", top === "(re" ? ")re" : c, at);
+      continue;
+    }
+    let v = c;
+    if (code.startsWith("...", i)) v = "...";
+    else if (c === "?" && code[i + 1] === "." && !/\d/.test(code[i + 2] || "")) v = "?.";
+    else if ((c === "+" || c === "-") && code[i + 1] === c) v = c + c;
+    i += v.length;
+    push("punct", v, at);
+  }
+  return open.length === 0 ? hits : null;
+}
+
+// Undoes trackCreationCalls in text: a rewritten function can come back as source through
+// fn.toString(), and what is saved in the document must be the code the agent wrote.
+function untrackCreationCalls(text) {
+  if (typeof text !== "string" || text.indexOf("$_") === -1) return text;
+  return text
+    .replace(/\[\$_c\]/g, "clone").replace(/\[\$_i {9}\]/g, "createInstance")
+    .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_c \]/g, ".$1clone")
+    .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_i {10}\]/g, ".$1createInstance");
+}
+
+// The source to compile: rewritten, or the original when there is nothing to do or any doubt.
+function trackCreationCalls(code) {
+  if (typeof code !== "string" || !/\b(clone|createInstance)\b/.test(code)) return code;
+  if (CREATION_PARAMS.some(p => code.indexOf(p) !== -1)) return code;
+  // Source text compiled by the script itself does not see the two parameters.
+  if (/\bFunction\s*\(|\beval\s*\(/.test(code)) return code;
+  const hits = findCreationCalls(code);
+  if (!hits || hits.length === 0 || !installCreationKeys()) return code;
+  let out = "", from = 0;
+  for (const h of hits) {
+    if (h.optional) out += code.slice(from, h.at) + CREATION_CALL[h.name].optional;
+    else out += code.slice(from, h.dot) + "[" + code.slice(h.dot + 1, h.at) + CREATION_CALL[h.name].plain;
+    from = h.at + h.name.length;
+  }
+  return out + code.slice(from);
+}
+
+// Compiles `code` with `Ctor` (Function or AsyncFunction) so that its clone() and
+// createInstance() calls are journaled. The original is compiled first: syntax errors are
+// about the code the agent sent, and a rewrite that does not compile is dropped.
+function compileTracked(Ctor, params, code) {
+  const original = new Ctor(...params, code);
+  const tracked = trackCreationCalls(code);
+  if (tracked === code) return original;
+  let fn;
+  try { fn = new Ctor(...CREATION_PARAMS, ...params, tracked); } catch (e) { return original; }
+  return function (...args) {
+    return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, ...args);
+  };
 }
 
 // ==========================================================================
@@ -2138,8 +2296,12 @@ function installBridgeMacros(api, ctx) {
       parent.insertChild(parent.children.indexOf(t), inst);
       const attempt = fn => { try { fn(); } catch (e) { /* property not applicable to this pair */ } };
       if (hasAutoLayout(parent)) {
+        // FILL belongs to the slot; HUG and FIXED describe the sketch's own content, and
+        // on the instance they would refit or freeze the component's size.
         ["layoutSizingHorizontal", "layoutSizingVertical", "layoutAlign", "layoutGrow", "layoutPositioning"].forEach(k => {
-          if (k in t && k in inst) attempt(() => { inst[k] = t[k]; });
+          if (!(k in t && k in inst)) return;
+          if (/^layoutSizing/.test(k) && t[k] !== "FILL") return;
+          attempt(() => { inst[k] = t[k]; });
         });
         if (t.layoutPositioning === "ABSOLUTE") attempt(() => { inst.x = t.x; inst.y = t.y; });
       } else {
@@ -2152,6 +2314,9 @@ function installBridgeMacros(api, ctx) {
       try { inst.remove(); } catch (e2) {}
       throw e;
     }
+    // Rollback can only delete the instance, not bring the original back: journal it when
+    // nothing older is lost (the original stays, or this checkpoint created it).
+    if (!remove || (activeCheckpoint && activeCheckpoint.created.includes(t.id))) recordCreated(inst);
     if (remove) t.remove();
     return inst;
   };
@@ -2403,8 +2568,8 @@ function installBridgeReads(api, ctx) {
         "globalThis": "shared and persists between calls, but prefer bridge.state"
       },
       checkpoints:
-        "bridge.checkpoint(label) opens a rollback journal; every figma.create*() call made " +
-        "while it is open is recorded automatically. bridge.snapshot(node) records an existing " +
+        "bridge.checkpoint(label) opens a rollback journal; every figma.create*(), node.clone() and " +
+        "createInstance() call made while it is open is recorded automatically. bridge.snapshot(node) records an existing " +
         "node's common properties (x, y, size, fills, characters, opacity, visible) before you " +
         "mutate it. cp.commit() closes it; bridge.rollback(id | \"last\") undoes creations and " +
         "restores snapshotted properties. Deletions are never recoverable. The journal lives in " +
@@ -2428,7 +2593,7 @@ function installBridgeReads(api, ctx) {
       macros: {
         "bridge.setProps(instance, { Name: value })": "sets component properties by readable name (\"Label\" matches \"Label#12:3\", case-insensitive); INSTANCE_SWAP takes a component node or id; unknown name -> error listing the real properties and variants; returns the instance",
         "await bridge.setText(root, { layerNameOrId: \"text\" })": "loads every font of the node, sets characters on TEXT layers found by id or exact name under root; unknown layer -> error listing text layers; returns { set: [ids] }. Use it to replace text instead of `characters =`: it KEEPS font styles by words - font, size, colour, decoration, letter spacing (first word keeps its style, the tail from the first space keeps its own; with more styles word by word, extra words take the last). Also bridge.setText(textNodeOrId, \"new text\") for one TEXT node",
-        "await bridge.replaceWithInstance(target, component, { props, text, keepSize: false, remove: true })": "puts an instance of COMPONENT / COMPONENT_SET (default variant) / INSTANCE / id into target's slot (same index, position or AutoLayout sizing), applies props/text, removes target; returns the instance",
+        "await bridge.replaceWithInstance(target, component, { props, text, keepSize: false, remove: true })": "puts an instance of COMPONENT / COMPONENT_SET (default variant) / INSTANCE / id into target's slot (same index and position; in AutoLayout FILL carries over, otherwise the component keeps its own size; keepSize: true = target's size), applies props/text, removes target; returns the instance",
         "await bridge.fromHtml(html, { width: 1440, widths: [1440, 390], height: 900, parent, name, x, y })": "builds a screen from one HTML string (flex -> Auto Layout, text, fills, borders, shadows, svg); the plugin window must be open; returns { roots: [{ id, w, h }], layers, auto_layout, absolute_fallback, boxes_within_1px, warnings }. Prefer the figma_html tool",
         "bridge.shift(nodesOrIds, { dx: 0, dy: 0 })": "moves nodes by an offset; returns the count",
         "bridge.moveInto(nodesOrIds, container, { layout: \"none\" | \"row\" | \"column\", gap: 100, padding: 0 })": "reparents nodes; none keeps their canvas position, row/column lays them out; returns ids",
@@ -2465,7 +2630,8 @@ function installBridgeReads(api, ctx) {
   //   - CREATED nodes are caught automatically: while a checkpoint is open, the
   //     `figma` reference handed to the sandbox is a thin Proxy that records the
   //     id of anything returned by figma.create*() / createNodeFromSvg() /
-  //     createComponentFromNode(). Rollback removes them.
+  //     createComponentFromNode(). node.clone() and component.createInstance() are
+  //     recorded too, see clone-tracking.js. Rollback removes them.
   //   - MODIFIED nodes are only tracked when something explicitly calls
   //     bridge.snapshot(node) before mutating it (the bridge's own tool handlers
   //     — insert_component_instance, insert_svg, set_variables_mode — do this on
@@ -2539,6 +2705,20 @@ const BRIDGE_ERROR_HINTS = [
     code: "STALE_NODE_ID",
     hint: "The node was deleted or replaced — createComponentFromNode, flatten and boolean ops return NEW nodes " +
           "with new ids. Keep the returned reference or re-fetch with figma.getNodeById."
+  },
+  {
+    test: /\bFILL can only be set/i,
+    code: "FILL_BEFORE_APPEND",
+    hint: "layoutSizingHorizontal / layoutSizingVertical = \"FILL\" works only on a child already inside an AutoLayout parent: " +
+          "parent.appendChild(node) first, then set FILL. It also fails when the parent has layoutMode \"NONE\" or the node has " +
+          "layoutPositioning \"ABSOLUTE\": there use resize() and constraints."
+  },
+  {
+    test: /Unable to establish connection to Figma/i,
+    code: "FIGMA_NETWORK",
+    hint: "This is Figma failing to reach its own servers, not the Mokido bridge. Do not send the same script again in a row: " +
+          "check with one cheap figma_inspect what was applied, then retry once in smaller steps. If the script sets reactions on layers inside an INSTANCE, " +
+          "try them on the main component. If it repeats, ask the user to check that Figma is online."
   },
   {
     test: /in set_(width|height)|Cannot resize|fixed dimensions/i,
@@ -3790,57 +3970,6 @@ function htmlMapClose(a, b) {
   return Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.w - b.w) <= 1 && Math.abs(a.h - b.h) <= 1;
 }
 
-// T-105 / T-134: margins of flex children and of block-flow children (ADR-004 p. 3). The gap between neighbours = css gap + margins. The smallest
-// gap is the container's itemSpacing (equal margins end up there); a bigger one is a margin on that child: padding of the child if it is an
-// unpainted Auto Layout frame, otherwise a wrapper frame with a warning. Main axis only; wrap and space-between are left alone.
-// T-134: the margin before the first child and after the last one go to the container's padding (leading: container aligned to the start
-// or hugging; trailing: aligned to the end or hugging, because otherwise the free space is not a margin).
-// o: { row, edges (leading / trailing margin too: flex only), gap (css gap of a flex container; null for block flow: the smallest gap wins), hug }
-// padding that came from a margin, not from css padding (side 0..3 = top, right, bottom, left): build.marginPad, for the measure and for token binding
-function htmlMapMarginPad(p, side, v) {
-  p.build.marginPad = p.build.marginPad || [0, 0, 0, 0];
-  p.build.marginPad[side] = htmlMapR2(p.build.marginPad[side] + v);
-}
-function htmlMapMargins(c, n, P, flow, kids, o) {
-  const row = o.row, side = row ? 3 : 0, far = row ? 1 : 2;
-  const pos = (k) => (row ? k.x : k.y), len = (k) => (row ? k.w : k.h);
-  const snap = (v) => (Math.abs(v - Math.round(v)) <= 0.05 ? Math.round(v) : htmlMapR2(v));
-  const gaps = flow.slice(1).map((k, i) => pos(k) - (pos(flow[i]) + len(flow[i])));
-  if (gaps.some((g) => g < -0.5)) return;
-  if (gaps.length) {
-    let lo = Math.min.apply(null, gaps);
-    if (o.gap !== null && Math.max.apply(null, gaps) - lo > 1 && o.gap <= lo + 0.5) lo = o.gap; // unequal: the css gap stays the spacing, margins go to the children
-    P.itemSpacing = snap(lo);
-    flow.slice(1).forEach((k, i) => {
-      const extra = htmlMapR2(gaps[i] - lo);
-      if (extra <= 1) return;
-      const bare = k.type === "FRAME" && k.layoutMode !== "NONE" && !k.fills.length && !k.strokes.length && !k.effects.length;
-      if (bare) {
-        k.padding[side] = htmlMapR2(k.padding[side] + extra);
-        htmlMapMarginPad(k, side, extra);
-        if (row) { k.x = htmlMapR2(k.x - extra); k.w = htmlMapR2(k.w + extra); } else { k.y = htmlMapR2(k.y - extra); k.h = htmlMapR2(k.h + extra); }
-        return;
-      }
-      const w = htmlMapBase(c, k._n, "FRAME");
-      w.dom = null; w.id = k.id + "m"; w.name = k.name + " margin";
-      w.x = row ? htmlMapR2(k.x - extra) : k.x; w.y = row ? k.y : htmlMapR2(k.y - extra);
-      w.w = row ? htmlMapR2(k.w + extra) : k.w; w.h = row ? k.h : htmlMapR2(k.h + extra);
-      w.layoutMode = row ? "HORIZONTAL" : "VERTICAL"; w.padding[side] = extra; htmlMapMarginPad(w, side, extra);
-      w.sizingH = k.sizingH; w.sizingV = k.sizingV; w.children = [k];
-      kids[kids.indexOf(k)] = w;
-      c.stats.frames++; c.stats.auto_layout++;
-      c.warn.push({ dom: k.dom, code: "margin-wrapper", msg: "margin " + extra + " px before this node needs a wrapper layer" });
-    });
-  }
-  if (!o.edges) return; // block flow keeps its own edge rules (htmlMapFlow)
-  const bw = (n.style && n.style.borderWidth) || [0, 0, 0, 0];
-  const first = flow[0], last = flow[flow.length - 1], pa = P.primaryAxisAlignItems;
-  const lead = htmlMapR2(pos(first) - ((row ? P.x : P.y) + bw[side] + P.padding[side]));
-  const trail = htmlMapR2(((row ? P.x + P.w : P.y + P.h) - bw[far] - P.padding[far]) - (pos(last) + len(last)));
-  if (lead > 1 && (o.hug || pa === "MIN")) { P.padding[side] = snap(P.padding[side] + lead); htmlMapMarginPad(P, side, lead); }
-  if (trail > 1 && (o.hug || pa === "MAX")) { P.padding[far] = snap(P.padding[far] + trail); htmlMapMarginPad(P, far, trail); }
-}
-
 // T-105 follow-up (ADR-004 p. 3): size and constraints of an ABSOLUTE child. Declared px: FIXED; 100% or both opposite sides: FIXED +
 // STRETCH (FILL does not exist for an ABSOLUTE child); undeclared: HUG for an Auto Layout frame or a one-line text, FIXED for a leaf.
 function htmlMapAbsSize(k) {
@@ -3898,6 +4027,7 @@ function htmlMapNode(c, n, pc, isRoot) {
     if (kids.length === 1 && kids[0].positioning !== "ABSOLUTE" && htmlMapClose(kids[0], htmlMapBase(c, n, "FRAME"))) {
       c.stats.collapsed++;
       htmlMapSetSize(kids[0], n, pc);
+      kids[0]._mg = n.margin;
       if (n.name && kids[0].type !== "TEXT") kids[0].name = n.name;
       return [kids[0]];
     }
@@ -3940,6 +4070,8 @@ function htmlMapNode(c, n, pc, isRoot) {
     P.itemSpacing = n.flex.gap; P.padding = pad.slice();
     P.primaryAxisAlignItems = n.flex.justify === "space-between" || n.flex.justify === "space-around" || n.flex.justify === "space-evenly" ? "SPACE_BETWEEN" : htmlMapAlign(n.flex.justify);
     P.counterAxisAlignItems = htmlMapAlign(n.flex.align);
+    const cross = isRoot ? "FIXED" : htmlMapAxis(n, pc, n.flex.dir === "row" ? "v" : "h"); // T-117
+    if (flow.length) flow = htmlMarginBox(c, n, P, flow, kids, !isRoot && cross === "HUG", cross === "FIXED" || (n.flex.dir !== "row" && cross === "FILL"));
     if (!n.flex.wrap && flow.length >= 1 && P.primaryAxisAlignItems !== "SPACE_BETWEEN") htmlMapMargins(c, n, P, flow, kids, { row: n.flex.dir === "row", edges: true, gap: n.flex.gap, hug: !isRoot && htmlMapAxis(n, pc, n.flex.dir === "row" ? "h" : "v") === "HUG" && !(n.declared && n.declared[n.flex.dir === "row" ? "min-width" : "min-height"]) });
     if (typeof htmlGridNative === "function") htmlGridNative(n, P, flow, kids, pc, abs); // html-grid.js (T-134)
     if (n.flex.wrap) {
@@ -3970,7 +4102,7 @@ function htmlMapNode(c, n, pc, isRoot) {
 
 function htmlMapClean(p, c) {
   if (typeof htmlDsPlan === "function") htmlDsPlan(p, c);
-  delete p._n; delete p._m;
+  delete p._n; delete p._m; delete p._mg;
   c.count++;
   if (p.positioning === "ABSOLUTE") c.stats.absolute++;
   if (p.type === "TEXT") c.stats.text++;
@@ -3994,6 +4126,116 @@ function htmlMap(tree, opts) {
   htmlMapClean(r, c);
   if (typeof htmlDsWarnFlush === "function") htmlDsWarnFlush(c.dsw, c.warn);
   return { root: r, count: c.count, warnings: c.warn, stats: c.stats };
+}
+// html-margin.js: css margins of flex children and of block-flow children. A part of the plugin scope (no import/export),
+// called from htmlMapNode / htmlMapFlow; works on the plan only (pure).
+// T-105 / T-134: margins of flex children and of block-flow children (ADR-004 p. 3). The gap between neighbours = css gap + margins. The smallest
+// gap is the container's itemSpacing (equal margins end up there); a bigger one is a margin on that child: padding of the child if it is an
+// unpainted Auto Layout frame, otherwise a wrapper frame with a warning. Main axis only; the other axis, wrap and space-between: htmlMarginBox.
+// T-134: the margin before the first child and after the last one go to the container's padding (leading: container aligned to the start
+// or hugging; trailing: aligned to the end or hugging, because otherwise the free space is not a margin).
+// o: { row, edges (leading / trailing margin too: flex only), gap (css gap of a flex container; null for block flow: the smallest gap wins), hug }
+// padding that came from a margin, not from css padding (side 0..3 = top, right, bottom, left): build.marginPad, for the measure and for token binding
+function htmlMapMarginPad(p, side, v) {
+  p.build.marginPad = p.build.marginPad || [0, 0, 0, 0];
+  p.build.marginPad[side] = htmlMapR2(p.build.marginPad[side] + v);
+}
+function htmlMapMargins(c, n, P, flow, kids, o) {
+  const row = o.row, side = row ? 3 : 0, far = row ? 1 : 2;
+  const pos = (k) => (row ? k.x : k.y), len = (k) => (row ? k.w : k.h);
+  const snap = (v) => (Math.abs(v - Math.round(v)) <= 0.05 ? Math.round(v) : htmlMapR2(v));
+  const gaps = flow.slice(1).map((k, i) => pos(k) - (pos(flow[i]) + len(flow[i])));
+  if (gaps.some((g) => g < -0.5)) return;
+  if (gaps.length) {
+    let lo = Math.min.apply(null, gaps);
+    if (o.gap !== null && Math.max.apply(null, gaps) - lo > 1 && o.gap <= lo + 0.5) lo = o.gap; // unequal: the css gap stays the spacing, margins go to the children
+    P.itemSpacing = snap(lo);
+    flow.slice(1).forEach((k, i) => {
+      const extra = htmlMapR2(gaps[i] - lo);
+      if (extra <= 1) return;
+      const bare = k.type === "FRAME" && k.layoutMode !== "NONE" && !k.fills.length && !k.strokes.length && !k.effects.length;
+      if (bare) {
+        k.padding[side] = htmlMapR2(k.padding[side] + extra);
+        htmlMapMarginPad(k, side, extra);
+        if (row) { k.x = htmlMapR2(k.x - extra); k.w = htmlMapR2(k.w + extra); } else { k.y = htmlMapR2(k.y - extra); k.h = htmlMapR2(k.h + extra); }
+        return;
+      }
+      htmlMarginWrap(c, k, kids, row ? [0, 0, 0, extra] : [extra, 0, 0, 0], row);
+    });
+  }
+  if (!o.edges) return; // block flow keeps its own edge rules (htmlMapFlow)
+  const bw = (n.style && n.style.borderWidth) || [0, 0, 0, 0];
+  const first = flow[0], last = flow[flow.length - 1], pa = P.primaryAxisAlignItems;
+  const lead = htmlMapR2(pos(first) - ((row ? P.x : P.y) + bw[side] + P.padding[side]));
+  const trail = htmlMapR2(((row ? P.x + P.w : P.y + P.h) - bw[far] - P.padding[far]) - (pos(last) + len(last)));
+  if (lead > 1 && (o.hug || pa === "MIN")) { P.padding[side] = snap(P.padding[side] + lead); htmlMapMarginPad(P, side, lead); }
+  if (trail > 1 && (o.hug || pa === "MAX")) { P.padding[far] = snap(P.padding[far] + trail); htmlMapMarginPad(P, far, trail); }
+}
+
+// the child in a frame of its own whose padding is the margin m [top, right, bottom, left]
+function htmlMarginWrap(c, k, kids, m, row) {
+  const w = htmlMapBase(c, k._n, "FRAME");
+  w.dom = null; w.id = k.id + "m"; w.name = k.name + " margin"; w.opacity = 1;
+  w.x = k.x; w.y = k.y; w.w = k.w; w.h = k.h;
+  w.layoutMode = row ? "HORIZONTAL" : "VERTICAL";
+  w.sizingH = k.sizingH; w.sizingV = k.sizingV; w.children = [k];
+  htmlMarginGrow(w, m);
+  kids[kids.indexOf(k)] = w;
+  c.stats.frames++; c.stats.auto_layout++;
+  c.warn.push({ dom: k.dom, code: "margin-wrapper", msg: "margin " + m.filter((v) => v > 0).join(" ") + " px around this node needs a wrapper layer" });
+  return w;
+}
+function htmlMarginGrow(p, m) { // the frame grows outwards by m, its content stays in place
+  m.forEach((v, side) => { if (v) { p.padding[side] = htmlMapR2(p.padding[side] + v); htmlMapMarginPad(p, side, v); } });
+  p.x = htmlMapR2(p.x - m[3]); p.y = htmlMapR2(p.y - m[0]);
+  p.w = htmlMapR2(p.w + m[1] + m[3]); p.h = htmlMapR2(p.h + m[0] + m[2]);
+}
+
+// T-117: computed margins of flex children (walker: node.margin) that spacing between neighbours cannot express: across the axis, and on both
+// axes in a wrapping or space-between container. What all children share goes to the container's padding (and to the spacing of a wrapping one),
+// the rest is padding of the child or a wrapper. Runs before htmlMapMargins. Returns the flow with the wrappers in place.
+// hugs: the container's cross size follows its content; fixed: it surely does not (then equal auto margins may become CENTER).
+function htmlMarginBox(c, n, P, flow, kids, hugs, fixed) {
+  const mg = flow.map((k) => ((k._mg !== undefined ? k._mg : k._n.margin) || [0, 0, 0, 0]).slice());
+  if (!mg.some((m) => m.some((v) => v)) || mg.some((m) => m.some((v) => v < 0))) return flow; // negative: an overlap, not a padding
+  const row = n.flex.dir === "row", wrap = n.flex.wrap;
+  const between = !wrap && flow.length > 1 && n.flex.justify === "space-between";
+  const lead = row ? 3 : 0, trail = row ? 1 : 2, cl = row ? 0 : 3, ct = row ? 2 : 1;
+  const len = (k) => (row ? k.h : k.w), fill = (k) => (row ? k.sizingV : k.sizingH) === "FILL";
+  const bw = (n.style && n.style.borderWidth) || [0, 0, 0, 0];
+  const inner = len(P) - bw[cl] - bw[ct] - P.padding[cl] - P.padding[ct];
+  const zero = (a, b) => mg.forEach((m) => { m[a] = 0; m[b] = 0; });
+  const pad = (side, v) => { if (v) { P.padding[side] = htmlMapR2(P.padding[side] + v); htmlMapMarginPad(P, side, v); } };
+  const shared = (side) => { const v = Math.min.apply(null, mg.map((m) => m[side])); mg.forEach((m) => { m[side] = htmlMapR2(m[side] - v); }); pad(side, v); return v; };
+  if (P.counterAxisAlignItems === "BASELINE") zero(cl, ct); // the baseline of a wrapper is not the child's
+  if (!wrap && !hugs) {
+    // margin auto on both sides: the used values are equal and fill the container
+    const centered = (k, i) => mg[i][cl] > 1 && Math.abs(mg[i][cl] - mg[i][ct]) <= 1 && Math.abs(len(k) + mg[i][cl] + mg[i][ct] - inner) <= 1;
+    if (fixed && flow.some(centered) && flow.every((k, i) => centered(k, i) || (!mg[i][cl] && !mg[i][ct] && Math.abs(len(k) - inner) <= 1))) {
+      P.counterAxisAlignItems = "CENTER"; zero(cl, ct);
+    }
+  }
+  shared(cl); shared(ct);
+  if (!wrap) flow.forEach((k, i) => { // a margin on the free side moves nothing, unless it stretches a hugging container
+    if (fill(k) || P.counterAxisAlignItems === "CENTER") return;
+    const free = P.counterAxisAlignItems === "MAX" ? cl : ct;
+    if (!hugs || len(k) + mg[i][cl] + mg[i][ct] < inner - 1) mg[i][free] = 0;
+  });
+  if (wrap) P.itemSpacing = htmlMapR2(P.itemSpacing + shared(lead) + shared(trail));
+  else if (between) {
+    const last = mg.length - 1;
+    pad(lead, mg[0][lead]); pad(trail, mg[last][trail]);
+    const inside = mg.slice(1).map((m, i) => htmlMapR2(mg[i][trail] + m[lead])), lo = Math.min.apply(null, inside);
+    zero(lead, trail);
+    inside.forEach((v, i) => { mg[i + 1][lead] = htmlMapR2(v - lo); }); // equal ones only take from the free space
+  } else zero(lead, trail); // htmlMapMargins reads them from the boxes
+  return flow.map((k, i) => {
+    const m = mg[i].map((v) => (v > 1 ? v : 0));
+    if (!m.some((v) => v)) return k;
+    if (!(k.type === "FRAME" && k.layoutMode !== "NONE" && !k.fills.length && !k.strokes.length && !k.effects.length)) return htmlMarginWrap(c, k, kids, m, row);
+    htmlMarginGrow(k, m);
+    return k;
+  });
 }
 // html-grid.js (T-077, F9 9.4): CSS grid without native GRID (contract planning/fable/F9_контракт.md, section 4, rules 1-3).
 // A part of the plugin scope (no import/export), prefix htmlGrid*. Called from htmlMapNode; works on the plan only (pure).
@@ -5483,7 +5725,7 @@ async function onExecute(msg) {
     // No wrapper newline/indent: keeps reported error line numbers aligned
     // with the code the agent actually sent.
     const bridgeApi = createBridgeApi();
-    const fn = new AsyncFunction(...EXECUTE_PARAM_NAMES, code);
+    const fn = compileTracked(AsyncFunction, EXECUTE_PARAM_NAMES, code);
 
     const result = await fn(
       trackingFigma, ensureFont, notifyCanvas, logToUi,
@@ -5594,7 +5836,8 @@ async function onExecute(msg) {
     }
   } catch (err) {
     // Whatever was changed before the throw is still on the canvas: rollback-eligible, one undo step.
-    commitUndoIfWrote(cp.commit());
+    const left = cp.commit();
+    commitUndoIfWrote(left);
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}
@@ -5618,6 +5861,15 @@ async function onExecute(msg) {
       startTime: startTime
     };
     if (loc) { failure.line = loc.line; failure.column = loc.column; failure.at = loc.at; }
+    // The ids the agent needs to finish or undo a half-done script, minus what it removed itself.
+    const onCanvas = (nid) => { try { const n = figma.getNodeById(nid); return !!n && !n.removed; } catch (e) { return false; } };
+    const created = left.created.filter(onCanvas);
+    const modified = left.modified.filter(onCanvas);
+    if (created.length || modified.length) {
+      failure.created = created;
+      failure.modified = modified;
+      failure.checkpointId = left.checkpoint_id;
+    }
     figma.ui.postMessage(failure);
   }
 }

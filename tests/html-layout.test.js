@@ -25,7 +25,7 @@ function check(name, ok, detail) {
 }
 const j = (x) => JSON.parse(JSON.stringify(x));
 const mctx = vm.createContext({});
-["html-map.js", "html-grid.js"].forEach((f) => vm.runInContext(src(f), mctx));
+["html-map.js", "html-margin.js", "html-grid.js"].forEach((f) => vm.runInContext(src(f), mctx));
 const readDom = (f) => JSON.parse(fs.readFileSync(path.join(FIX, f), "utf8").replace(/flow-(start|end)/g, "flex-$1"));
 const flat = (p, out) => { out = out || []; out.push(p); (p.children || []).forEach((c) => flat(c, out)); return out; };
 const byName = (plan, name) => flat(plan.root).find((p) => p.name === name);
@@ -279,6 +279,63 @@ const names = ["01_login_form@1440", "02_cards_row@1440", "03_table@1440", "04_l
       r = await build(list, dw);
       check("text-align center, lines split by <br> " + t + ": every line centered, no fallback", ["Upper line", "Lower"].every((k) => near(r.nodes[k].b.x + r.nodes[k].b.width / 2, 200)) && r.report.absolute_fallback === 0, [r.nodes["Upper line"].b, r.nodes.Lower.b, r.report.absolute_fallback]);
     }
+  }
+  // ---------- (d) T-117: margins across the axis, in wrapping rows and in space-between rows, built and laid out by the model
+  {
+    const flexN = (o) => ({ display: "flex", flex: Object.assign({ dir: "row", wrap: false, gap: 0, justify: "normal", align: "flex-start" }, o) });
+    const box = (parent, rect, margin, extra) => paint(el(parent, "div", rect, Object.assign({ declared: { width: rect[2] + "px", height: rect[3] + "px" } }, margin ? { margin } : {}, extra || {})));
+    const build = async (list) => {
+      const plan = run(list);
+      const stub = createHtmlStub();
+      const ctx = vm.createContext({ figma: stub.figma, console });
+      ["html-img.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));
+      stub.hooks.box = createAlSim().hook(stub, { wrapBox: "pack" });
+      const report = j(await ctx.htmlBuild(j(plan), { x: 0, y: 0 }));
+      return { plan, report, ok: report.absolute_fallback === 0 && fbWarn(report).length === 0 && report.box_ok.num === report.box_ok.den };
+    };
+    const say = (b) => [b.report.absolute_fallback, b.report.box_ok, b.plan.root.padding, b.plan.root.itemSpacing, b.plan.warnings.map((w) => w.code)];
+    const wrappers = (b) => flat(b.plan.root).filter((p) => / margin$/.test(p.name)).length;
+    const body = (flex, w, h) => { nid = 0; return el(null, "body", [0, 0, w || 400, h || 300], flexN(flex)); }; // the page is 400x300
+
+    let b = await build([body({ gap: 10 }), box(0, [0, 0, 60, 40]), box(0, [70, 12, 60, 40], [12, 0, 0, 0])]);
+    check("cross: margin-top on one child -> a wrapper with padding-top, no fallback", b.ok && wrappers(b) === 1 && b.plan.root.children[1].padding[0] === 12, say(b));
+    b = await build([body({ gap: 10 }), box(0, [0, 8, 60, 40], [8, 0, 8, 0]), box(0, [70, 8, 60, 20], [8, 0, 8, 0])]);
+    check("cross: the same margin on every child -> the container's padding, no wrappers", b.ok && wrappers(b) === 0 && b.plan.root.padding[0] === 8 && b.plan.root.padding[2] === 8, say(b));
+    b = await build([body({ gap: 10, align: "flex-end" }), box(0, [0, 260, 60, 40]), box(0, [70, 250, 60, 40], [0, 0, 10, 0])]);
+    check("cross: margin-bottom in a row aligned to the end", b.ok && wrappers(b) === 1 && b.plan.root.children[1].padding[2] === 10, say(b));
+    b = await build([body({ gap: 10 }), box(0, [0, 0, 60, 40]), box(0, [70, 0, 60, 40], [0, 0, 16, 0])]);
+    check("cross: a trailing margin that moves nothing needs no wrapper", b.ok && wrappers(b) === 0, say(b));
+    b = await build([body({ gap: 10, align: "stretch" }), box(0, [0, 0, 60, 300], null, { declared: { width: "60px" } }), box(0, [70, 20, 60, 250], [20, 0, 30, 0], { declared: { width: "60px" } })]);
+    check("cross: a stretched child between its margins", b.ok && b.plan.root.children[1].sizingV === "FILL" && b.plan.root.children[1].children[0].sizingV === "FILL", say(b));
+    b = await build([body({ dir: "column", align: "normal" }), box(0, [0, 0, 400, 40], null, { declared: { height: "40px" } }), box(0, [100, 40, 200, 40], [0, 100, 0, 100])]);
+    check("cross: margin 0 auto in a column -> centered, no wrapper", b.ok && wrappers(b) === 0 && b.plan.root.counterAxisAlignItems === "CENTER", say(b));
+    const hug = () => paint(el(0, "div", [0, 0, 60, 60], Object.assign({ declared: {} }, flexN({}))), "#eeeeeeff");
+    b = await build([body({}), hug(), box(1, [0, 10, 60, 40], [10, 0, 10, 0])]);
+    check("cross: a hugging container keeps the margins as padding", b.ok && JSON.stringify(b.plan.root.children[0].padding) === "[10,0,10,0]", say(b));
+    b = await build([body({ gap: 10 }), box(0, [0, 0, 60, 40]), box(0, [90, 15, 60, 40], [15, 0, 0, 20]), box(0, [160, 0, 60, 40])]);
+    check("cross and main margins of one child end up in one wrapper", b.ok && wrappers(b) === 1 && JSON.stringify(b.plan.root.children[1].padding) === "[15,0,0,20]", say(b));
+
+    // chips: margin 0 8px 8px 0, three rows of a 210 px container
+    const chips = [[0, 0], [68, 0], [136, 0], [0, 38], [68, 38], [136, 38], [0, 76]].map(([x, y]) => [x, y, 60, 30]);
+    const wrapRow = (gap) => el(0, "div", [0, 0, 210, 114], Object.assign(flexN({ wrap: true, gap }), { declared: { width: "210px" } }));
+    b = await build([body({}), wrapRow(0)].concat(chips.map((r) => box(1, r, [0, 8, 8, 0]))));
+    check("wrap: equal margins become the spacing of the rows and the padding at the end", b.ok && wrappers(b) === 0 && b.plan.root.children[0].itemSpacing === 8 && b.plan.root.children[0].counterAxisSpacing === 8 && JSON.stringify(b.plan.root.children[0].padding) === "[0,8,8,0]", say(b));
+    b = await build([body({}), wrapRow(10), box(1, [0, 0, 60, 30]), box(1, [90, 6, 60, 30], [6, 0, 0, 20]), box(1, [0, 46, 100, 30])]);
+    check("wrap: one child with its own margins gets a wrapper", b.ok && wrappers(b) === 1 && b.plan.root.children[0].itemSpacing === 10, say(b));
+
+    b = await build([body({ justify: "space-between" }), box(0, [20, 0, 60, 40], [0, 0, 0, 20]), box(0, [330, 0, 60, 40], [0, 10, 0, 0])]);
+    check("space-between: outer margins of the first and the last child -> padding", b.ok && wrappers(b) === 0 && b.plan.root.padding[3] === 20 && b.plan.root.padding[1] === 10, say(b));
+    b = await build([body({ justify: "space-between" }), box(0, [0, 0, 60, 40]), box(0, [200, 0, 60, 40], [0, 0, 0, 60]), box(0, [340, 0, 60, 40])]);
+    check("space-between: an inner margin shifts the middle child", b.ok && wrappers(b) === 1 && b.plan.root.children[1].padding[3] === 60, say(b));
+    b = await build([body({ justify: "space-between" }), box(0, [0, 0, 60, 40], [0, 30, 0, 0]), box(0, [340, 0, 60, 40])]);
+    check("space-between: with two children the margin between them moves nothing", b.ok && wrappers(b) === 0, say(b));
+
+    b = await build([body({ gap: 10 }), box(0, [0, 0, 60, 40]), box(0, [70, 0, 60, 40], [-10, 0, 0, 0])]);
+    check("a negative margin is left to the position check, as before", wrappers(b) === 0, say(b));
+    const faded = box(0, [90, 0, 60, 40], [0, 0, 0, 20]); faded.style.opacity = 0.5;
+    b = await build([body({ gap: 10 }), box(0, [0, 0, 60, 40]), faded, box(0, [160, 0, 60, 40])]);
+    const fw = b.plan.root.children[1];
+    check("the wrapper of a translucent child is opaque: opacity counts once", fw.opacity === 1 && fw.children[0].opacity === 0.5, [fw.opacity, fw.children.map((k) => k.opacity)]);
   }
   console.log(failures ? "FAILURES: " + failures + " of " + checks : "ALL PASS (" + checks + " checks passed)");
   process.exit(failures ? 1 : 0);

@@ -23,7 +23,7 @@ npx mokido@latest --update
 ```
 
 > [!IMPORTANT]
-> **CRITICAL RULE:** Do NOT merely download or extract the repository files. You **MUST** run `node install.mjs` / `node install.mjs --update`. This command copies the server and plugin files into one shared directory, `~/.mokido/mcp/`, and points every detected MCP client config at it (Antigravity, Claude Code, Claude Desktop, Cursor, Windsurf). Copies left by older versions (`~/.gemini/antigravity*/mcp/`, `~/.figma-mcp-bridge/mcp/`) are removed on `--update`.
+> **CRITICAL RULE:** Do NOT merely download or extract the repository files. You **MUST** run `node install.mjs` / `node install.mjs --update`. This command copies the server and plugin files into one shared directory, `~/.mokido/mcp/`, and points every detected MCP client config at it (Antigravity, Claude Code, Claude Desktop, Cursor, Windsurf, VS Code and Copilot CLI, Codex, Gemini CLI). Copies left by older versions (`~/.gemini/antigravity*/mcp/`, `~/.figma-mcp-bridge/mcp/`) are removed on `--update`.
 
 ### 2. Guide the User to Activate / Reload the Plugin
 Instruct the user:

@@ -17,7 +17,7 @@
      "success": true,
      "description": "Insert Component \"Button\"",
      "result": {
-      "instanceId": "1:28",
+      "instanceId": "1:16",
       "name": "Size=S, State=Default",
       "masterComponentId": "1:1",
       "masterName": "Button",
@@ -32,11 +32,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Size=S, State=Default",
-     "targetId": "1:28",
+     "targetId": "1:16",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:28",
-      "1:28"
+      "1:16"
      ],
      "modified": [],
      "warnings": [],
@@ -61,7 +60,7 @@
      "success": true,
      "description": "Insert Component \"Button\"",
      "result": {
-      "instanceId": "1:30",
+      "instanceId": "1:18",
       "name": "Size=S, State=Default",
       "masterComponentId": "1:1",
       "masterName": "Button",
@@ -76,11 +75,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Size=S, State=Default",
-     "targetId": "1:30",
+     "targetId": "1:18",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:30",
-      "1:30"
+      "1:18"
      ],
      "modified": [],
      "warnings": [],
@@ -105,7 +103,7 @@
      "success": true,
      "description": "Insert Component \"Button\"",
      "result": {
-      "instanceId": "1:32",
+      "instanceId": "1:20",
       "name": "Size=S, State=Default",
       "masterComponentId": "1:1",
       "masterName": "Button",
@@ -120,11 +118,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Size=S, State=Default",
-     "targetId": "1:32",
+     "targetId": "1:20",
      "checkpointId": "cp_loyw3v28_3",
      "created": [
-      "1:32",
-      "1:32"
+      "1:20"
      ],
      "modified": [],
      "warnings": [],
@@ -425,7 +422,7 @@
       "componentProperties": {}
      },
      {
-      "id": "1:28",
+      "id": "1:16",
       "type": "INSTANCE",
       "name": "Size=S, State=Default",
       "visible": true,
@@ -457,7 +454,7 @@
       "mainComponent": "1:2",
       "children": [
        {
-        "id": "1:29",
+        "id": "1:17",
         "type": "TEXT",
         "name": "Label",
         "visible": true,
@@ -482,7 +479,7 @@
       ]
      },
      {
-      "id": "1:30",
+      "id": "1:18",
       "type": "INSTANCE",
       "name": "Size=S, State=Default",
       "visible": true,
@@ -514,7 +511,7 @@
       "mainComponent": "1:2",
       "children": [
        {
-        "id": "1:31",
+        "id": "1:19",
         "type": "TEXT",
         "name": "Label",
         "visible": true,
@@ -539,7 +536,7 @@
       ]
      },
      {
-      "id": "1:32",
+      "id": "1:20",
       "type": "INSTANCE",
       "name": "Size=S, State=Default",
       "visible": true,
@@ -571,7 +568,7 @@
       "mainComponent": "1:2",
       "children": [
        {
-        "id": "1:33",
+        "id": "1:21",
         "type": "TEXT",
         "name": "Label",
         "visible": true,
@@ -597,7 +594,7 @@
      }
     ],
     "selection": [
-     "1:32"
+     "1:20"
     ]
    },
    {
@@ -701,13 +698,13 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:28"
+    "1:16"
    ],
    [
-    "1:30"
+    "1:18"
    ],
    [
-    "1:32"
+    "1:20"
    ]
   ],
   "notifies": [

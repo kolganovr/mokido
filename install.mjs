@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { readCodexServer, writeCodexServer, removeCodexServer } from "./install-codex.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { computeCodeHash } = createRequire(import.meta.url)("./figma/lib/codehash.js");
@@ -26,6 +27,9 @@ const { buildLabel } = createRequire(import.meta.url)("./figma/lib/buildinfo.js"
 // ~/.gemini/<app>/mcp/<server name>/ wherever the server itself lives.
 // ==========================================================================
 const CANONICAL_KEY = "canonical";
+
+const COPILOT = "GitHub Copilot (VS Code, CLI)";
+const CODEX = "Codex";
 
 // ==========================================================================
 // MCP server name in client configs. Up to 4.5 it was "figma", so Claude
@@ -70,7 +74,7 @@ function migrateClaudePermissions(home) {
     const file = path.join(home, ".claude", name);
     if (!fs.existsSync(file)) continue;
     let data;
-    try { data = JSON.parse(fs.readFileSync(file, "utf-8")); } catch (e) {
+    try { data = readJson(file); } catch (e) {
       console.log(`[!] Skipping ${file}: could not read it (${e.message}).`);
       continue;
     }
@@ -119,7 +123,7 @@ function legacyConfigs(home) {
  * reads; the file goes too when nothing else is left in it. */
 function removeLegacyConfigEntry(configFile) {
   let data;
-  try { data = JSON.parse(fs.readFileSync(configFile, "utf-8")); } catch (e) { return false; }
+  try { data = readJson(configFile); } catch (e) { return false; }
   const keys = [SERVER_KEY, ...LEGACY_SERVER_KEYS].filter((k) => data?.mcpServers?.[k]);
   if (keys.length === 0) return false;
   for (const k of keys) delete data.mcpServers[k];
@@ -172,8 +176,9 @@ function checkNodeVersion() {
  * at a throwaway directory without any risk of touching the real machine's
  * actual MCP configs — a real install once got clobbered during manual
  * testing precisely because reaching for the real home dir/env inside a
- * helper defeats whatever a caller thinks it patched. */
-function getConfigTargets(home, appdata) {
+ * helper defeats whatever a caller thinks it patched. `env` (COPILOT_HOME,
+ * CODEX_HOME) is empty by default for the same reason. */
+function getConfigTargets(home, appdata, env = {}) {
   const targets = [];
 
   const geminiRoot = path.join(home, ".gemini");
@@ -225,6 +230,27 @@ function getConfigTargets(home, appdata) {
     targets.push({ path: path.join(home, ".codeium", "windsurf", "mcp_config.json"), location: CANONICAL_KEY });
   }
 
+  // GitHub Copilot: VS Code and Copilot CLI read the same user file. VS Code
+  // alone may not have made ~/.copilot yet, its own user folder counts too.
+  const copilotRoot = env.COPILOT_HOME || path.join(home, ".copilot");
+  const appSupport = process.platform === "win32" ? appdata
+    : path.join(home, ...(process.platform === "darwin" ? ["Library", "Application Support"] : [".config"]));
+  if (fs.existsSync(copilotRoot) || (appSupport && fs.existsSync(path.join(appSupport, "Code", "User")))) {
+    targets.push({ path: path.join(copilotRoot, "mcp-config.json"), location: CANONICAL_KEY, client: COPILOT });
+  }
+
+  // Codex: the CLI, the IDE extension and the ChatGPT desktop app share it.
+  const codexRoot = env.CODEX_HOME || path.join(home, ".codex");
+  if (fs.existsSync(codexRoot)) {
+    targets.push({ path: path.join(codexRoot, "config.toml"), location: CANONICAL_KEY, client: CODEX });
+  }
+
+  // Gemini CLI. Antigravity shares ~/.gemini, so only its settings file counts.
+  const geminiSettings = path.join(geminiRoot, "settings.json");
+  if (fs.existsSync(geminiSettings)) {
+    targets.push({ path: geminiSettings, location: CANONICAL_KEY });
+  }
+
   return targets;
 }
 
@@ -241,7 +267,7 @@ function getOrCreateBridgeToken(home, existingTargets) {
     const cfgPath = target.path;
     if (!fs.existsSync(cfgPath)) continue;
     try {
-      const data = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+      const data = readJson(cfgPath);
       const token = findMokidoEntry(data?.mcpServers)?.entry?.env?.FIGMA_BRIDGE_TOKEN || "";
       if (token) {
         if (!fs.existsSync(tokenFile)) persistBridgeToken(tokenFile, token);
@@ -370,15 +396,57 @@ function injectBridgeToken(pluginDir, token) {
   fs.writeFileSync(uiPath, text, "utf-8");
 }
 
-/** Writes JSON via a temp file + rename so a crash mid-write can never leave
+/** A config as text, without the byte order mark Windows PowerShell puts in
+ * front of UTF-8: neither JSON.parse nor several clients accept it. */
+function readText(filePath) {
+  return fs.readFileSync(filePath, "utf-8").replace(/^\ufeff/, "");
+}
+
+/** A config as JSON. An empty file, which some clients create and leave for
+ * the user to fill, has nothing to lose and reads as {}. */
+function readJson(filePath) {
+  const text = readText(filePath);
+  return text.trim() === "" ? {} : JSON.parse(text);
+}
+
+/** Keeps the previous version next to the file. An empty one is not worth
+ * replacing an earlier backup with. */
+function backUp(filePath) {
+  if (readText(filePath).trim() !== "") fs.copyFileSync(filePath, `${filePath}.bak`);
+}
+
+/** Where a write to `filePath` has to land: configs kept in a dotfiles
+ * repository are symlinks, and a rename over the link would replace it. */
+function linkTarget(filePath) {
+  try {
+    return fs.realpathSync(filePath);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  try {
+    return path.resolve(path.dirname(filePath), fs.readlinkSync(filePath)); // the target is not there yet
+  } catch (e) {
+    return filePath;
+  }
+}
+
+/** Writes via a temp file + rename so a crash mid-write can never leave
  * the file half-written or truncated. */
 function atomicWriteJson(filePath, data) {
-  const dir = path.dirname(filePath);
+  atomicWrite(filePath, JSON.stringify(data, null, 2));
+}
+
+function atomicWrite(filePath, text) {
+  const target = linkTarget(filePath);
+  const dir = path.dirname(target);
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = path.join(dir, `${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
+  // The new file takes over the permissions: a config with tokens is often 0600.
+  const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : undefined;
+  const tmpPath = path.join(dir, `${path.basename(target)}.${process.pid}.${Date.now()}.tmp`);
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf-8");
-    fs.renameSync(tmpPath, filePath);
+    fs.writeFileSync(tmpPath, text, { encoding: "utf-8", mode });
+    if (mode !== undefined && process.platform !== "win32") fs.chmodSync(tmpPath, mode);
+    fs.renameSync(tmpPath, target);
   } catch (e) {
     try {
       fs.unlinkSync(tmpPath);
@@ -495,7 +563,109 @@ function removeIfOnlyLeftovers(dir, leftovers) {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
 }
 
-function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
+/** The name a person knows the config file by. */
+function clientName(configFile, client) {
+  if (client) return client;
+  const p = configFile.split(path.sep).join("/");
+  if (p.endsWith("/claude_desktop_config.json")) return "Claude Desktop";
+  if (p.endsWith("/.claude.json")) return "Claude Code";
+  if (p.endsWith("/.cursor/mcp.json")) return "Cursor";
+  if (p.includes("/.codeium/windsurf/")) return "Windsurf";
+  if (p.endsWith("/.gemini/settings.json")) return "Gemini CLI";
+  if (p.includes("/.gemini/")) return "Antigravity";
+  return configFile;
+}
+
+/** `command` for a client config. Apps started from the Dock or a desktop
+ * menu do not get the shell's PATH, so with Node from nvm or Homebrew a bare
+ * "node" fails there with ENOENT; they get a full path. On Windows apps see
+ * the same PATH as a terminal, Claude Code and Gemini CLI start from one: they keep
+ * "node", which also survives switching Node versions. A full path to an
+ * existing Node that is already in the config stays. */
+function nodeCommand(configFile, prevCommand, {
+  platform = process.platform, execPath = process.execPath, pathEnv = process.env.PATH || "",
+  exists = fs.existsSync, real = (p) => fs.realpathSync(p),
+} = {}) {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  if (typeof prevCommand === "string" && p.isAbsolute(prevCommand)
+      && /^node(\.exe)?$/i.test(p.basename(prevCommand)) && exists(prevCommand)) return prevCommand;
+  if (platform === "win32" || ["Claude Code", "Gemini CLI"].includes(clientName(configFile))) return "node";
+  // execPath has links resolved: for Homebrew that is Cellar/node/<version>,
+  // gone after the next upgrade. Prefer the PATH entry leading to the same
+  // file, except fnm's folders, which live as long as one shell.
+  for (const dir of pathEnv.split(p.delimiter)) {
+    if (!p.isAbsolute(dir) || dir.includes("fnm_multishells") || dir.includes("node_modules")) continue;
+    const candidate = p.join(dir, "node");
+    try { if (exists(candidate) && real(candidate) === real(execPath)) return candidate; } catch (e) {}
+  }
+  return execPath;
+}
+
+/** Is the only client found the ~/.gemini/config folder an earlier run of this
+ * installer made for want of a client? Antigravity itself leaves more there. */
+function onlyOwnFallback(home, targets) {
+  const root = path.join(home, ".gemini");
+  if (targets.length !== 1 || !samePath(targets[0].path, path.join(root, "config", "mcp_config.json"))) return false;
+  try {
+    return fs.readdirSync(root).every((name) => name === "config")
+      && fs.readdirSync(path.join(root, "config")).every((name) => /^mcp_config\.json(\.bak)?$/.test(name));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** What to do after a first install, for the system it ran on. `clients` are
+ * the names of the clients registered; null when none was found and the entry
+ * only went to `fallbackConfig`, empty when no config could be written. */
+function nextSteps({ manifestPath, clients, fallbackConfig, platform = process.platform }) {
+  const mac = platform === "darwin";
+  const lines = [
+    "Next steps:",
+    "1. In Figma Desktop:",
+    "   - Menu > Plugins > Development > Import plugin from manifest...",
+    `   - Select: ${manifestPath}`,
+  ];
+  if (mac) lines.push("     (.mokido is a hidden folder: press Cmd + Shift + G in the file dialog and paste the path)");
+  lines.push(
+    "   - Menu > Plugins > Development > Mokido starts the plugin.",
+    `     Next time ${mac ? "Cmd + Option + P" : "Ctrl + Alt + P"} runs it again.`,
+  );
+  if (clients && clients.length === 0) {
+    lines.push("2. No client config could be changed: see the [!] lines above, fix the file, then run this installer again.");
+  } else if (clients) {
+    lines.push(`2. Restart ${clients.join(", ")} to load the new MCP tools.`);
+  } else {
+    lines.push(
+      "2. No AI client this installer knows was found (Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, VS Code, Codex, Gemini CLI).",
+      "   - Installed one of them later? Start it once, then run this installer again.",
+      `   - Another MCP client: copy the "${SERVER_KEY}" entry into its config from`,
+      `     ${fallbackConfig}`,
+    );
+  }
+  return lines;
+}
+
+/** Our entry in Codex's config.toml. Returns true when the file was written. */
+function registerInCodex(configFile, { indexJsPath, cliToken, bridgeToken }) {
+  try {
+    const exists = fs.existsSync(configFile);
+    const text = exists ? readText(configFile) : "";
+    const prev = readCodexServer(text, SERVER_KEY);
+    const env = { FIGMA_BRIDGE_TOKEN: bridgeToken };
+    if (cliToken) env.FIGMA_PERSONAL_ACCESS_TOKEN = cliToken;
+    const next = writeCodexServer(text, SERVER_KEY, { command: nodeCommand(configFile, prev?.command), args: [indexJsPath], env });
+    if (exists) backUp(configFile);
+    atomicWrite(configFile, next);
+    console.log(`[✓] MCP Config updated: ${configFile}`);
+    return true;
+  } catch (e) {
+    console.log(`[!] Skipping ${configFile}: ${e.message}. Add the server by hand: codex mcp add ${SERVER_KEY} --env FIGMA_BRIDGE_TOKEN=<~/.mokido/bridge_token.txt> -- node "${indexJsPath}"`);
+    return false;
+  }
+}
+
+function installOrUpdate({ token = "", isUpdate = false, home, appdata, env } = {}) {
+  env = env ?? (home === undefined ? process.env : {});
   home = home ?? os.homedir();
   appdata = appdata !== undefined ? appdata : process.env.APPDATA;
   const pkgRoot = __dirname;
@@ -503,7 +673,9 @@ function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
 
   // 1. Figure out which config targets exist BEFORE writing anything, so we
   // can look up any already-configured bridge token from them.
-  const targets = getConfigTargets(home, appdata);
+  const targets = getConfigTargets(home, appdata, env);
+  const noClientFound = targets.length === 0 || onlyOwnFallback(home, targets);
+  const registeredConfigs = [];
   if (targets.length === 0) {
     targets.push({ path: path.join(home, ".gemini", "config", "mcp_config.json"), location: CANONICAL_KEY });
   }
@@ -542,10 +714,15 @@ function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
     const configFile = target.path;
     const indexJsPath = indexJsPaths[target.location];
 
+    if (target.client === CODEX) {
+      if (registerInCodex(configFile, { indexJsPath, cliToken, bridgeToken })) registeredConfigs.push(target);
+      continue;
+    }
+
     let configData = { mcpServers: {} };
     if (fs.existsSync(configFile)) {
       try {
-        configData = JSON.parse(fs.readFileSync(configFile, "utf-8"));
+        configData = readJson(configFile);
       } catch (e) {
         // A config we cannot parse must NOT be blindly overwritten — writing
         // a fresh {"mcpServers": {"mokido": ...}} over it would silently
@@ -573,13 +750,14 @@ function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
     // disabledTools and the like) carry over to the "mokido" entry.
     const servers = configData.mcpServers;
     const found = findMokidoEntry(servers);
-    const { command: _c, args: _a, env: prevEnv, ...prevExtra } = found?.entry || {};
+    const { command: prevCommand, args: _a, env: prevEnv, ...prevExtra } = found?.entry || {};
     let finalToken = cliToken;
     if (!finalToken) finalToken = prevEnv?.FIGMA_PERSONAL_ACCESS_TOKEN || "";
 
     const entry = {
+      ...(target.client === COPILOT ? { type: "stdio", tools: ["*"] } : {}),
       ...prevExtra,
-      command: "node",
+      command: nodeCommand(configFile, prevCommand),
       args: [indexJsPath],
       env: {
         ...(prevEnv && typeof prevEnv === "object" ? prevEnv : {}),
@@ -598,10 +776,9 @@ function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
     try {
       // Back up whatever was there before touching it — this file may hold
       // unrelated settings and other MCP servers.
-      if (fs.existsSync(configFile)) {
-        fs.copyFileSync(configFile, `${configFile}.bak`);
-      }
+      if (fs.existsSync(configFile)) backUp(configFile);
       atomicWriteJson(configFile, configData);
+      registeredConfigs.push(target);
       console.log(`[✓] MCP Config updated: ${configFile}`);
     } catch (e) {
       console.log(`[!] Failed to write ${configFile}: ${e.message}`);
@@ -639,18 +816,125 @@ function installOrUpdate({ token = "", isUpdate = false, home, appdata } = {}) {
   } else {
     console.log("\u{1F389} Mokido successfully installed!");
     console.log("==================================================");
-    console.log("Next steps:");
-    console.log("1. In Figma Desktop:");
-    console.log("   - Menu > Plugins > Development > Import plugin from manifest...");
-    console.log(`   - Select: ${manifestPath}`);
-    console.log("   - Press Ctrl + Alt + P to launch the 'Mokido' plugin.");
-    console.log("2. Restart your AI IDE / editor to load the new MCP tools.");
-    if (targets.length) {
-      console.log("   Detected: " + [...new Set(targets.map((t) => t.location))].sort().join(", "));
-    }
+    const clients = noClientFound ? null : [...new Set(registeredConfigs.map((t) => clientName(t.path, t.client)))];
+    console.log(nextSteps({ manifestPath, clients, fallbackConfig: targets[0].path }).join("\n"));
   }
   console.log("==================================================");
   reportFigmaPluginRegistration(home, appdata);
+}
+
+/** Takes our entry out of one client config. Returns { removed, hadPat };
+ * throws when the file may still name Mokido but cannot be edited. */
+function unregister(configFile, client) {
+  const text = readText(configFile);
+  let next, pat;
+  try {
+    if (client === CODEX) {
+      const server = readCodexServer(text, SERVER_KEY);
+      if (!server) return { removed: false };
+      pat = server.env.FIGMA_PERSONAL_ACCESS_TOKEN;
+      next = removeCodexServer(text, SERVER_KEY);
+    } else {
+      const data = readJson(configFile);
+      const servers = data?.mcpServers;
+      const keys = [SERVER_KEY, ...LEGACY_SERVER_KEYS].filter((k) => servers?.[k] && (k === SERVER_KEY || isMokidoEntry(servers[k])));
+      if (keys.length === 0) return { removed: false };
+      pat = keys.some((k) => servers[k].env?.FIGMA_PERSONAL_ACCESS_TOKEN);
+      for (const k of keys) delete servers[k];
+      next = JSON.stringify(data, null, 2);
+    }
+  } catch (e) {
+    if (!/mokido|FIGMA_BRIDGE_TOKEN/i.test(text)) return { removed: false }; // broken, but not our business
+    throw e;
+  }
+  backUp(configFile);
+  atomicWrite(configFile, next);
+  return { removed: true, hadPat: !!pat };
+}
+
+/** The reverse of installOrUpdate: our entry leaves every client config, then
+ * the files this installer and the server wrote are deleted. Anything else in
+ * those folders stays and is named. Returns false when something of ours is
+ * left behind. */
+function uninstall({ home, appdata, env } = {}) {
+  env = env ?? (home === undefined ? process.env : {});
+  home = home ?? os.homedir();
+  appdata = appdata !== undefined ? appdata : process.env.APPDATA;
+  const clients = new Set();
+  let clean = true;
+  let done = false;
+  let hadPat = false;
+  const pluginImported = (findBridgePluginRegistrations(figmaSettingsPath(home, appdata)) || []).length > 0;
+
+  const found = getConfigTargets(home, appdata, env);
+  const ownFallback = onlyOwnFallback(home, found) ? found[0].path : null;
+  const targets = [...found, ...legacyConfigs(home).map((p) => ({ path: p }))];
+  for (const { path: configFile, client } of targets) {
+    if (!fs.existsSync(configFile)) continue;
+    try {
+      const result = unregister(configFile, client);
+      if (!result.removed) continue;
+      done = true;
+      hadPat = hadPat || result.hadPat;
+      clients.add(clientName(configFile, client));
+      console.log(`[✓] Entry removed: ${configFile}`);
+    } catch (e) {
+      clean = false;
+      console.log(`[!] Could not edit ${configFile}: ${e.message}. Remove the "${SERVER_KEY}" server from it by hand.`);
+    }
+  }
+
+  // The config an install without any client made for itself goes too.
+  if (ownFallback && done && fs.readFileSync(ownFallback, "utf-8").replace(/\s/g, "") === '{"mcpServers":{}}') {
+    for (const p of [ownFallback, `${ownFallback}.bak`]) fs.rmSync(p, { force: true });
+    for (const dir of [path.dirname(ownFallback), path.join(home, ".gemini")]) {
+      try { fs.rmdirSync(dir); } catch (e) {} // only when empty
+    }
+  }
+
+  const remove = (p) => {
+    const stat = fs.lstatSync(p, { throwIfNoEntry: false });
+    if (!stat) return;
+    try {
+      // A link (a developer's checkout) goes, what it points at stays.
+      if (stat.isSymbolicLink()) fs.unlinkSync(p);
+      else fs.rmSync(p, { recursive: true });
+      done = true;
+    } catch (e) {
+      clean = false;
+      console.log(`[!] Could not remove ${p}: ${e.message}`);
+    }
+  };
+  for (const mcpDir of Object.values(legacyLocations(home))) {
+    if (removeLegacyCopy(mcpDir)) done = true;
+  }
+  removeIfOnlyLeftovers(path.join(home, ".figma-mcp-bridge"), ["bridge_token.txt", "update-check.json"]);
+  const mcpDir = installLocations(home)[CANONICAL_KEY];
+  const root = path.dirname(mcpDir);
+  if (fs.lstatSync(mcpDir, { throwIfNoEntry: false })?.isSymbolicLink()) remove(mcpDir);
+  else for (const name of ["figma", "figma-plugin", "version.json"]) remove(path.join(mcpDir, name));
+  for (const name of ["bridge_token.txt", "update-check.json"]) remove(path.join(root, name));
+  for (const dir of [mcpDir, root]) {
+    try { fs.rmdirSync(dir); } catch (e) {} // only when empty
+  }
+  if (!fs.existsSync(root)) {
+    if (done) console.log(`[✓] Files removed: ${root}`);
+  } else if (clean) {
+    const left = [root, mcpDir].flatMap((dir) => {
+      try { return fs.readdirSync(dir).map((name) => path.join(dir, name)); } catch (e) { return []; }
+    }).filter((p) => p !== mcpDir);
+    console.log(`[*] Not written by this installer, left in place: ${left.join(", ")}`);
+  }
+
+  if (!done && clean) {
+    console.log("Nothing to remove: Mokido is not installed for this user.");
+    return true;
+  }
+  console.log(clean ? "\nMokido is removed." : "\nMokido is removed only in part: see the [!] lines above.");
+  if (clients.size) console.log(`- Restart ${[...clients].join(", ")}: a server that is already running stops with them.`);
+  if (pluginImported) console.log("- Figma keeps its own list of development plugins: remove Mokido from it there.");
+  if (hadPat) console.log("- Your Figma personal access token was in these configs and is still in their .bak copies. Not used elsewhere? Revoke it in the Figma settings.");
+  return clean;
 }
 
 // ==========================================================================
@@ -732,7 +1016,8 @@ function reportFigmaPluginRegistration(home, appdata) {
   return reg;
 }
 
-function runDoctor(home, appdata) {
+function runDoctor(home, appdata, env) {
+  env = env ?? (home === undefined ? process.env : {});
   console.log("==================================================");
   console.log("\u{1FA7A} Mokido Diagnostic Report");
   console.log("==================================================");
@@ -753,7 +1038,7 @@ function runDoctor(home, appdata) {
     }
   }
 
-  const configs = getConfigTargets(home, appdata);
+  const configs = getConfigTargets(home, appdata, env);
   console.log("\n[*] Detected MCP Config Targets:");
   if (configs.length === 0) {
     console.log("  (none detected — run install.mjs to create one)");
@@ -762,14 +1047,20 @@ function runDoctor(home, appdata) {
     const cfg = target.path;
     if (fs.existsSync(cfg)) {
       try {
-        const d = JSON.parse(fs.readFileSync(cfg, "utf-8"));
-        const found = findMokidoEntry(d?.mcpServers);
+        const text = readText(cfg);
+        const found = target.client === CODEX
+          ? { key: SERVER_KEY, entry: readCodexServer(text, SERVER_KEY) }
+          : findMokidoEntry(readJson(cfg)?.mcpServers);
         const figmaEntry = found?.entry || {};
         const hasFigma = Object.keys(figmaEntry).length > 0;
         const pat = figmaEntry.env?.FIGMA_PERSONAL_ACCESS_TOKEN || "";
         const bridgeTok = figmaEntry.env?.FIGMA_BRIDGE_TOKEN || "";
         if (found && found.key !== SERVER_KEY) {
           console.log(`  [!] ${cfg}: Mokido is still under the old name "${found.key}" (run install.mjs --update to rename it to "${SERVER_KEY}")`);
+        }
+        const cmd = figmaEntry.command;
+        if (typeof cmd === "string" && path.isAbsolute(cmd) && !fs.existsSync(cmd)) {
+          console.log(`  [!] ${cfg}: Node is gone from ${cmd}, the server cannot start (run install.mjs --update to fix the path)`);
         }
         const tokStatus = pat ? "PAT configured" : "no PAT (Live canvas only)";
         const bridgeStatus = bridgeTok ? "bridge token set" : "NO bridge token (insecure)";
@@ -853,28 +1144,61 @@ function reportRunningServer(result, expectedVersion) {
   }
 }
 
+const USAGE = `Usage: npx mokido [options]        (from a clone: node install.mjs [options])
+
+  (no options)      install the server and the plugin, register them in the MCP clients found
+  --update          replace the installed copy with this one, keep tokens and settings
+  --doctor          check the installation, change nothing
+  --uninstall       remove Mokido from the client configs and delete its files
+  --token <token>   save a Figma personal access token for the cloud REST tools
+  --help, -h        show this text`;
+
+/** Anything not listed in USAGE goes to args.errors: a typo must never run a full install. */
 function parseArgs(argv) {
-  const args = { token: "", update: false, doctor: false };
+  const args = { token: "", update: false, doctor: false, uninstall: false, help: false, errors: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--token") {
-      args.token = argv[++i] || "";
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) args.errors.push("--token needs a value");
+      else { args.token = value; i++; }
     } else if (a.startsWith("--token=")) {
       args.token = a.slice("--token=".length);
     } else if (a === "--update") {
       args.update = true;
     } else if (a === "--doctor") {
       args.doctor = true;
+    } else if (a === "--uninstall") {
+      args.uninstall = true;
+    } else if (a === "--help" || a === "-h") {
+      args.help = true;
+    } else {
+      args.errors.push(`Unknown argument: ${a}`);
     }
   }
+  if (args.uninstall && (args.update || args.doctor || args.token)) args.errors.push("--uninstall goes alone, without other options");
   return args;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
+  if (args.help) {
+    console.log(USAGE);
+    return;
+  }
+  if (args.errors.length > 0) {
+    console.error(`${args.errors.join("\n")}\nNothing was changed.\n\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+
   if (args.doctor) {
     runDoctor();
+    return;
+  }
+  if (args.uninstall) {
+    if (!uninstall()) process.exitCode = 1;
     return;
   }
 
@@ -890,12 +1214,30 @@ async function main() {
   reportRunningServer(await checkRunningServer({ token, expectedVersion, expectedCodeHash: computeCodeHash(path.join(__dirname, "figma")) }), expectedVersion);
 }
 
-const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMainModule) {
+/** Is this file the script Node was started with? npm on macOS and Linux
+ * starts it through a symlink (node_modules/.bin/mokido): argv[1] is then the
+ * link while import.meta.url is the real file, so both are resolved first. */
+function isMainScript(argv1, moduleUrl = import.meta.url) {
+  if (!argv1) return false;
+  const real = (p) => {
+    try { return fs.realpathSync.native(p); } catch (e) { return path.resolve(p); }
+  };
+  return samePath(real(argv1), real(fileURLToPath(moduleUrl)));
+}
+
+if (isMainScript(process.argv[1])) {
   main();
 }
 
 export {
+  readCodexServer,
+  writeCodexServer,
+  removeCodexServer,
+  uninstall,
+  nodeCommand,
+  isMainScript,
+  clientName,
+  nextSteps,
   CANONICAL_KEY,
   SERVER_KEY,
   LEGACY_SERVER_KEYS,

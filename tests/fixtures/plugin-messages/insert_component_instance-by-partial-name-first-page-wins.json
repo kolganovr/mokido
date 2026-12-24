@@ -14,7 +14,7 @@
      "success": true,
      "description": "Insert Component \"icon\"",
      "result": {
-      "instanceId": "1:28",
+      "instanceId": "1:16",
       "name": "Icon / Arrow",
       "masterComponentId": "1:10",
       "masterName": "Icon / Arrow",
@@ -25,11 +25,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Icon / Arrow",
-     "targetId": "1:28",
+     "targetId": "1:16",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:28",
-      "1:28"
+      "1:16"
      ],
      "modified": [],
      "warnings": [],
@@ -330,7 +329,7 @@
       "componentProperties": {}
      },
      {
-      "id": "1:28",
+      "id": "1:16",
       "type": "INSTANCE",
       "name": "Icon / Arrow",
       "visible": true,
@@ -360,7 +359,7 @@
      }
     ],
     "selection": [
-     "1:28"
+     "1:16"
     ]
    },
    {
@@ -464,7 +463,7 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:28"
+    "1:16"
    ]
   ],
   "notifies": [

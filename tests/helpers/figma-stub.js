@@ -38,7 +38,8 @@ function createFigmaStub(opts = {}) {
     pluginData: {},
     modeSets: []       // setExplicitVariableModeForCollection calls
   };
-  const clock = { t: 1700000000000, advance(ms) { this.t += ms; } };
+  // t: what Date.now() returns in the sandbox; timers: ms of plugin time its timers have run through.
+  const clock = { t: 1700000000000, timers: 0, advance(ms) { this.t += ms; } };
   const hooks = {
     failPost: null,        // (msg) => boolean: throw from postMessage for this message
     throwOnGetId: null,    // id string: getNodeById throws for it
@@ -134,8 +135,8 @@ function createFigmaStub(opts = {}) {
     findOne(pred) { return this.findAll(pred)[0] || null; },
     findChildren(pred) { return (this.children || []).filter(pred || (() => true)); }
   };
-  // One prototype per node type, like the real Plugin API: the plugin patches clone()/createInstance()
-  // on each type's prototype, so types must not share (or chain) one.
+  // One prototype per node type, and node methods are read-only, like the real Plugin API:
+  // an assignment over them is ignored, so the plugin cannot patch clone() / createInstance().
   const protos = {};
   function protoFor(type) {
     if (!protos[type]) {
@@ -143,6 +144,7 @@ function createFigmaStub(opts = {}) {
       if (type === "PAGE" || type === "DOCUMENT") { delete p.clone; delete p.resize; delete p.resizeWithoutConstraints; }
       if (type !== "COMPONENT") delete p.createInstance;
       if (CONTAINER_TYPES.has(type)) Object.assign(p, containerMethods);
+      for (const k of Object.keys(p)) Object.defineProperty(p, k, { writable: false, configurable: false });
       protos[type] = p;
     }
     return protos[type];
@@ -298,6 +300,11 @@ function createFigmaStub(opts = {}) {
     },
     showUI(html, o) { state.showUI.push({ html, opts: clone(o) }); }
   };
+  if (opts.noCommitUndo) delete figma.commitUndo; // an older Figma
+  // Methods of the figma object are read-only, like the real one.
+  for (const k of Object.keys(figma)) {
+    if (typeof figma[k] === "function") Object.defineProperty(figma, k, { writable: false, configurable: false });
+  }
   if (opts.fileKey !== undefined) figma.fileKey = opts.fileKey;
   if (opts.noOn !== true) {
     figma.on = (event, fn) => { (state.handlers[event] = state.handlers[event] || []).push(fn); };
@@ -344,6 +351,8 @@ function createFigmaStub(opts = {}) {
       (parent || figma.currentPage).appendChild(n);
       return n;
     },
+    // Test setup only: replaces a read-only method on one node.
+    setMethod(node, name, value) { Object.defineProperty(node, name, { value, writable: true, configurable: true }); },
     page(name) { return newPage(name); },
     makeNode: mk,
     get(id) { return registry.get(id) || null; },
@@ -387,7 +396,8 @@ function loadPlugin(stub, o = {}) {
   const clock = stub.clock;
   class SandboxDate extends Date { static now() { return clock.t; } }
   const sandboxSetTimeout = (fn, ms, ...rest) => {
-    const t = setTimeout(fn, Math.max(0, (ms || 0) * scale), ...rest);
+    const due = clock.timers + Math.max(0, ms || 0);
+    const t = setTimeout((...a) => { clock.timers = Math.max(clock.timers, due); fn(...a); }, Math.max(0, (ms || 0) * scale), ...rest);
     if (scale === 1 && t && t.unref) t.unref();
     return t;
   };

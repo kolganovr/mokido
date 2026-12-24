@@ -10,6 +10,7 @@
     "figma/",
     "figma-plugin/",
     "install.mjs",
+    "install-codex.mjs",
     "docs/",
     "CHANGELOG.md",
     "README.md",

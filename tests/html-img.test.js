@@ -20,7 +20,7 @@ const j = (x) => JSON.parse(JSON.stringify(x));
 
 // ---------- (a) translator
 const mctx = vm.createContext({});
-["html-map.js", "html-grid.js"].forEach((f) => vm.runInContext(src(f), mctx));
+["html-map.js", "html-margin.js", "html-grid.js"].forEach((f) => vm.runInContext(src(f), mctx));
 let nid = 0;
 function el(parent, tag, rect, extra) {
   return Object.assign({

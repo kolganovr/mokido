@@ -18,7 +18,7 @@
      "success": true,
      "description": "Insert Component \"Button\"",
      "result": {
-      "instanceId": "1:28",
+      "instanceId": "1:16",
       "name": "Size=L, State=Default",
       "masterComponentId": "1:1",
       "masterName": "Button",
@@ -36,11 +36,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Size=L, State=Default",
-     "targetId": "1:28",
+     "targetId": "1:16",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:28",
-      "1:28"
+      "1:16"
      ],
      "modified": [],
      "warnings": [
@@ -343,7 +342,7 @@
       "componentProperties": {}
      },
      {
-      "id": "1:28",
+      "id": "1:16",
       "type": "INSTANCE",
       "name": "Size=L, State=Default",
       "visible": true,
@@ -375,7 +374,7 @@
       "mainComponent": "1:6",
       "children": [
        {
-        "id": "1:29",
+        "id": "1:17",
         "type": "TEXT",
         "name": "Label",
         "visible": true,
@@ -401,7 +400,7 @@
      }
     ],
     "selection": [
-     "1:28"
+     "1:16"
     ]
    },
    {
@@ -505,7 +504,7 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:28"
+    "1:16"
    ]
   ],
   "notifies": [

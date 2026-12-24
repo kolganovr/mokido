@@ -14,7 +14,7 @@ function check(name, ok, detail) {
   console.log("  FAIL " + name + (detail !== undefined ? " :: " + (typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 500) : ""));
 }
 const ctx = vm.createContext({});
-["html-map.js", "html-grid.js", "html-ds.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(SRC, f), "utf8"), ctx));
+["html-map.js", "html-margin.js", "html-grid.js", "html-ds.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(SRC, f), "utf8"), ctx));
 const j = (x) => JSON.parse(JSON.stringify(x));
 
 // ---------------------------------------------------------------- hand-made trees
@@ -153,7 +153,7 @@ check("07: in a row the 468 px tracks fill the container: FILL", grids.every((g)
   bctx.activeCheckpoint = { created: [] };
   bctx.getFreeCanvasPosition = () => ({ x: 5000, y: 100 });
   stub.figma.ui = { postMessage(m) { if (m.type === "HTML_WALK") setTimeout(() => bctx.htmlBridgeOnTree({ type: "HTML_TREE", reqId: m.reqId, tree: T07 }), 0); } };
-  ["html-map.js", "html-grid.js", "html-img.js", "html-font.js", "html-build.js", "html-bridge.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(SRC, f), "utf8"), bctx));
+  ["html-map.js", "html-margin.js", "html-grid.js", "html-img.js", "html-font.js", "html-build.js", "html-bridge.js"].forEach((f) => vm.runInContext(fs.readFileSync(path.join(SRC, f), "utf8"), bctx));
   const r = j(await bctx.htmlBridgeFromHtml("<div/>", { name: "S07" }));
   check("07 on the stub: builds, +9 row layers (66 -> 75), grid_rows 3", r.ok === true && r.layers === 75 && r.warning_counts && r.warning_counts.grid_rows === 3, r);
   check("07 on the stub: response under 3500 bytes", Buffer.byteLength(JSON.stringify(r)) <= 3500, Buffer.byteLength(JSON.stringify(r)));

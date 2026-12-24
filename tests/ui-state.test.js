@@ -73,7 +73,7 @@ check("no install.py anywhere in the UI (U-13)", !html.includes("install.py"));
 const off = vm(model({ ws: "closed", attempts: 3, httpStatus: "fail", retryAt: NOW + 6000 }));
 check("offline: Retry now + Copy command", off.buttons.map(b => b.action).join() === "retry,copyDoctor", off.buttons);
 check("offline: footer is the retry line", off.footer === "Retrying in 6 s · attempt 4", off.footer);
-check("offline: Moki asleep, dimmed, Zzz", off.mood === "asleep" && off.dim && off.zzz);
+check("offline: Moki sleeps", off.mood === "sleep");
 check("offline: header says Not connected", off.context === "Not connected");
 check("token_mismatch without a token says it is the source copy", vm(model({ ws: "closed", attempts: 3, httpStatus: "403" })).body.startsWith("This is the source copy"));
 check("token_mismatch with a token says reopen", vm(model({ ws: "closed", attempts: 3, httpStatus: "403" }), { hasToken: true }).body.startsWith("Close and reopen"));
@@ -103,7 +103,7 @@ check("never more than two text buttons", [model(), model({ paused: true }), mod
 check("trace after undo", vm(model({ lastDone: { desc: "Create card", ok: true, undone: true, at: NOW } })).footer === "Undone: Create card · just now");
 const fail = vm(model({ lastResult: { success: false, description: "Create pricing card", error: "Cannot read properties of null", code: "EXECUTION_ERROR" }, failDismissed: false }));
 check("last_failed: description: error + code", fail.body === "Create pricing card: Cannot read properties of null" && fail.code === "EXECUTION_ERROR");
-check("last_failed: Copy error + Dismiss, sad Moki with error dot", fail.buttons.map(b => b.action).join() === "copyError,dismiss" && fail.errorDot && fail.mood === "sad");
+check("last_failed: Copy error + Dismiss, sad Moki", fail.buttons.map(b => b.action).join() === "copyError,dismiss" && fail.mood === "sad");
 check("ready: context page · file, ready text", vm(model()).context === "Screens · Mokido" && vm(model()).body === "Ask your agent to do something in this file.");
 check("trace: Done: desc · N min ago", vm(model({ lastDone: { desc: "Rename layers", ok: true, at: NOW - 5 * 60000 } })).footer === "Done: Rename layers · 5 min ago");
 check("no previous action: no footer (E12)", vm(model()).footer === "");
@@ -159,23 +159,37 @@ function uiHarness(settings) {
   const onMessage = /window\.onmessage = (async \(event\) => \{[\s\S]*?\n    \});\n/.exec(html)[1];
   const src = ["onStateChange", "followWork", "setView", "setPaused", "listCheckpoints", "undo", "onServerMessage", "handleLocalResult"].map(fnSource).join("");
   const make = new Function("MK", "Date", "model", "ui", "settings", "toPlugin", "toast", "applyWindowSize", "setTimeout", "performance",
-    "let pingT0 = 0, ws = null; async function returnResult() {}\n" +
+    "let pingT0 = 0, ws = null; const moki = { gesture() {} }; async function returnResult() {}\n" +
     "function render() { const now = Date.now(), s = MK.deriveState(model, now); onStateChange(s); followWork(s, now); }\n" + src +
     "return { render, setView, setPaused, undo, onServerMessage, onmessage: " + onMessage + " };");
   const m = model();
   const ui = {
     view: "full", settingsOpen: false, undoLeft: 0, undoDesc: "", undoBusy: false, prevState: "ready", expandedOnce: {}, collapsedIn: null,
-    session: { on: false, quietAt: 0 }, autoCollapsed: false, dragging: false
+    session: { on: false, quietAt: 0 }, autoCollapsed: false, dragging: false,
+    workDesc: "", wrote: "", doneDesc: "", doneUntil: 0
   };
   const api = make(MK, { now: () => clock.now }, m, ui, Object.assign({ language: "en", autoZoom: true, autoCollapse: false }, settings),
     x => sent.push(x), t => toasts.push(t), () => {}, () => {}, { now: () => 0 });
   return {
-    m, ui, sent, toasts, api,
+    m, ui, sent, toasts, api, clock,
     command: (id, over) => api.onServerMessage({ data: JSON.stringify(Object.assign({ id, type: "EXECUTE", description: id }, over)) }),
     result: (id, over) => api.onmessage({ data: { pluginMessage: Object.assign({ type: "RESULT", id, success: true, description: id }, over) } }),
     state: () => MK.deriveState(m, clock.now),
     after: (ms) => { clock.now += ms; api.render(); }
   };
+}
+{ // "Done!" after a stretch of work: only when something was written and the last result is good
+  const stretch = (writes, last) => {
+    const h = uiHarness();
+    h.command("Card", { writes }); h.after(500); h.result("Card", last); h.after(100); h.after(MK.WORK_QUIET_MS + 10);
+    return h;
+  };
+  const w = stretch(true);
+  check("done: shown after a write, names it, and ends by itself", w.ui.doneDesc === "Card" && w.ui.doneUntil - w.clock.now === MK.DONE_MS, w.ui);
+  w.command("Next", { writes: true });
+  check("done: new work ends it at once", w.ui.doneUntil === 0);
+  check("done: not after a read", stretch(false).ui.doneUntil === 0);
+  check("done: not after a failed write", stretch(true, { success: false, error: "boom" }).ui.doneUntil === 0);
 }
 {
   const h = uiHarness();
@@ -299,6 +313,21 @@ check("no hex colour outside the token block", !/#[0-9a-fA-F]{6}\b/.test(outside
 check("port only in defaults", (outside.match(/8765/g) || []).length <= 3, (outside.match(/.{30}8765.{10}/g) || []));
 check("no Google Fonts (U-18)", !/fonts\.googleapis/.test(html));
 check("no log tab leftovers (SPEC 7)", !/log-list|logLimit|captureScale|compactPreset/.test(outside.replace(/old compactPreset \/ captureScale \/ logLimit/, "")));
+
+// Moki: a gap between quick commands is still work, finished writes are announced once, problems win over both.
+{
+  const gap = vm(model(), { holding: "Create card" });
+  check("moki: a gap between commands keeps the work mood, title and text", gap.state === "ready" && gap.mood === "work" && gap.title === "Working" && gap.body === "Create card" && gap.progress.indeterminate, gap);
+  const done = vm(model(), { done: "Create card" });
+  check("moki: done after writes, in both languages", done.state === "ready" && done.mood === "done" && done.title === "Done!" && done.badge === "Done" && done.body === "Create card" && vm(model(), { done: "x", lang: "ru" }).title === "Готово!", done);
+  const failed = model({ lastResult: { success: false, error: "boom" }, failDismissed: false });
+  check("moki: a failure is never hidden by done or holding", vm(failed, { done: "x", holding: "y" }).mood === "sad" && vm(failed, { done: "x", holding: "y" }).title === "Last action failed");
+  check("moki: paused is not work", vm(model({ paused: true }), { holding: "y" }).mood === "paused");
+  check("moki: one shape on the head per waiting command", vm(model({ active: active(cmd(3000), cmd(2000), cmd(1000)) })).moodCount === 2);
+  const src = require("./helpers/moki-load.js")();
+  const seen = new Set(table.map(([, m]) => vm(m).mood).concat("done", "update"));
+  check("moki: every state has a mood of its own and the figure knows all of them", src.MOODS.every(m => seen.has(m)) && [...seen].every(m => src.MOODS.includes(m)) && seen.size === 15, [...seen]);
+}
 
 // Unsent-result queue (ADR-002 p.7)
 {

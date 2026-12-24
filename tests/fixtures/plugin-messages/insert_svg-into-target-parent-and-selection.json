@@ -15,7 +15,7 @@
      "success": true,
      "description": "Insert SVG \"Vector\"",
      "result": {
-      "nodeId": "1:15",
+      "nodeId": "1:3",
       "name": "SVG Vector",
       "type": "FRAME",
       "width": 24,
@@ -25,10 +25,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "SVG Vector",
-     "targetId": "1:15",
+     "targetId": "1:3",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:15"
+      "1:3"
      ],
      "modified": [],
      "warnings": [],
@@ -52,7 +52,7 @@
      "success": true,
      "description": "Insert SVG \"via selection\"",
      "result": {
-      "nodeId": "1:17",
+      "nodeId": "1:5",
       "name": "via selection",
       "type": "FRAME",
       "width": 24,
@@ -62,10 +62,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "via selection",
-     "targetId": "1:17",
+     "targetId": "1:5",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:17"
+      "1:5"
      ],
      "modified": [],
      "warnings": [],
@@ -88,7 +88,7 @@
      "success": true,
      "description": "Insert SVG \"page because text selected\"",
      "result": {
-      "nodeId": "1:19",
+      "nodeId": "1:7",
       "name": "page because text selected",
       "type": "FRAME",
       "width": 24,
@@ -98,10 +98,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "page because text selected",
-     "targetId": "1:19",
+     "targetId": "1:7",
      "checkpointId": "cp_loyw3v28_3",
      "created": [
-      "1:19"
+      "1:7"
      ],
      "modified": [],
      "warnings": [],
@@ -137,7 +137,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:15",
+        "id": "1:3",
         "type": "FRAME",
         "name": "SVG Vector",
         "visible": true,
@@ -155,7 +155,7 @@
         "clipsContent": false,
         "children": [
          {
-          "id": "1:16",
+          "id": "1:4",
           "type": "VECTOR",
           "name": "Vector",
           "visible": true,
@@ -182,7 +182,7 @@
         ]
        },
        {
-        "id": "1:17",
+        "id": "1:5",
         "type": "FRAME",
         "name": "via selection",
         "visible": true,
@@ -200,7 +200,7 @@
         "clipsContent": false,
         "children": [
          {
-          "id": "1:18",
+          "id": "1:6",
           "type": "VECTOR",
           "name": "Vector",
           "visible": true,
@@ -252,7 +252,7 @@
       "textAutoResize": "WIDTH_AND_HEIGHT"
      },
      {
-      "id": "1:19",
+      "id": "1:7",
       "type": "FRAME",
       "name": "page because text selected",
       "visible": true,
@@ -270,7 +270,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:20",
+        "id": "1:8",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -298,20 +298,20 @@
      }
     ],
     "selection": [
-     "1:19"
+     "1:7"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:15"
+    "1:3"
    ],
    [
-    "1:17"
+    "1:5"
    ],
    [
-    "1:19"
+    "1:7"
    ]
   ],
   "notifies": [

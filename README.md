@@ -34,11 +34,11 @@ canvas, then closes the loop by handing the rendered PNG back to the model for v
 
 Coding agents are effectively blind inside Figma. Most Figma MCP servers are **read-only** —
 they flatten a design into text so a model can turn it into code, and the traffic stops there.
-The ones that *can* write are either gated behind a paid Figma seat with a monthly tool-call
-quota, or expose a fixed vocabulary of commands (`create_rectangle`, `set_fill`) that runs out
-the moment the task gets specific.
+Of the ones that *can* write, Figma's own server needs a Professional plan or higher to do it, and
+others expose a fixed vocabulary of commands (`create_rectangle`, `set_fill_color`) that runs out the
+moment the task gets specific.
 
-And none of them answer the question that actually matters after a write: **did it look right?**
+And a successful write still leaves the question that actually matters: **did it look right?**
 An agent that draws a card, gets back `{"ok": true}`, and moves on has no way to notice that its
 text overflowed, its contrast failed, or its frame landed on top of someone else's work.
 
@@ -49,23 +49,23 @@ with a real design file.
 
 ## How it's different
 
-| | **Mokido** | [Figma Dev Mode MCP](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server) (official) | [Framelink](https://github.com/GLips/Figma-Context-MCP) | [Talk to Figma](https://github.com/sonnylazuardi/cursor-talk-to-figma-mcp) |
+| | **Mokido** | [Figma MCP server](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server) (official) | [Framelink](https://github.com/GLips/Figma-Context-MCP) | [Talk to Figma](https://github.com/grab/cursor-talk-to-figma-mcp) |
 |---|:---:|:---:|:---:|:---:|
-| **Writes to the canvas** | ✅ arbitrary JS + HTML→Figma (`figma_html`) | ✅ code-to-canvas | ❌ read-only | ✅ fixed command set |
-| **Visual feedback loop** | ✅ auto-framed PNG on any write (`capture: true`) | ⚠️ separate screenshot call | ❌ | ❌ |
-| **Undo the agent's work** | ✅ `figma_rollback` | ❌ | n/a | ❌ |
-| **Works on the Figma Free plan** | ✅ | ❌ Dev/Full seat, paid plan[¹](#sources) | ✅ | ✅ |
-| **Tool-call quota** | none — it's local | 6 / month on Starter seats[¹](#sources) | inherits REST rate limits | none |
-| **Token-optimized read of the *live* doc** | ✅ 86–91% smaller[²](#sources) | ⚠️ partial | ❌ REST only | ❌ |
+| **Writes to the canvas** | ✅ arbitrary JS + HTML→Figma (`figma_html`) | ✅ Plugin API code (`use_figma`), Professional plan or higher[¹](#sources) | ❌ read-only | ✅ fixed command set |
+| **Visual feedback loop** | ✅ auto-framed PNG on any write (`capture: true`) | ⚠️ separate screenshot call | n/a | ⚠️ separate export call, image returned as base64 text |
+| **Undo the agent's work** | ✅ `figma_rollback` | ⚠️ can save a file version, no rollback tool | n/a | ❌ |
+| **Works on the Figma Free plan** | ✅ | ⚠️ read-only, 20 calls / month[¹](#sources) | ⚠️ 20 file reads / month[²](#sources) | ✅ |
+| **Tool-call quota** | none for live tools — they're local | reads: 20 / month on View and Collab seats, 200–10,000 / day on Dev and Full[¹](#sources) | inherits REST rate limits[²](#sources) | none |
+| **Token-optimized read of the *live* doc** | ✅ 86–91% smaller[³](#sources) | ⚠️ partial | ❌ REST only | ❌ |
 | **Persistent code modules in-sandbox** | ✅ `bridge.define/require` | ❌ | ❌ | ❌ |
 | **Long jobs survive their own timeout** | ✅ async `job_id`, one blocking wait | ❌ | n/a | ❌ |
-| **Token budget per call** | ✅ capped text, sized images, compact JSON | ❌ | ⚠️ read-side only | ❌ |
-| **Install footprint** | 0 npm deps, `npx` *or* `git clone`, Node only | Figma desktop + paid seat | `npx` + access token | Bun + a second server process |
+| **Token budget per call** | ✅ capped text, sized images, compact JSON | ⚠️ fixed cap, 48,000 bytes per write call[¹](#sources) | ⚠️ read-side only | ❌ |
+| **Install footprint** | 0 npm deps, `npx` *or* `git clone`, Node only | hosted, nothing to install (desktop variant optional) | `npx` + access token | Bun + a second server process |
 
 **The short version:** Framelink is the best choice if you only want to turn an existing design
-into code. The official server is the safest choice if you're already on a paid Figma plan and
-want Code Connect. **Mokido is for the case where the agent is doing the designing** — where
-it needs to write freely, check its own work, and be undoable when it gets it wrong.
+into code. The official server is the safest choice if you're already on a paid Figma plan: it
+is hosted, writes to the canvas too, and has Code Connect. **Mokido is for the case where the
+agent is doing the designing** — where it needs to write freely, check its own work, and be undoable when it gets it wrong.
 
 ---
 
@@ -118,21 +118,28 @@ node install.mjs
 ```
 
 Both copy the server and plugin into place and register the MCP server in every AI client config
-they find — Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity. The npm package exists
+they find — Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, VS Code and Copilot CLI
+(`~/.copilot/mcp-config.json`), Codex (`~/.codex/config.toml`), Gemini CLI. The npm package exists
 purely for a shorter first command; it doesn't add a single runtime dependency — `dependencies`
 is empty in its `package.json` too, and no Python is needed either. `node` is the only runtime
 this project ever needs, for the installer and the server alike.
 
 Then, in **Figma Desktop**:
 
-1. **Plugins → Development → Import plugin from manifest…** → pick `~/.mokido/mcp/figma-plugin/manifest.json` (the installer prints the full path; the repo's own `figma-plugin/` has no bridge token)
-2. Press **`Ctrl + Alt + P`** (macOS: `Cmd + Option + P`) to launch **Mokido**
+1. **Plugins → Development → Import plugin from manifest…** → pick `~/.mokido/mcp/figma-plugin/manifest.json` (the installer prints the full path; the repo's own `figma-plugin/` has no bridge token). On macOS `.mokido` is hidden in the file dialog: press `Cmd + Shift + G` and paste the path
+2. **Plugins → Development → Mokido** starts it; next time **`Ctrl + Alt + P`** (macOS: `Cmd + Option + P`) runs it again
 3. Status shows **`Ready`** (*Connected to your agent*)
 
-Restart your AI client so it picks up the new tools. Verify anytime with:
+On macOS and Linux desktop clients get the full path to your Node, because they do not see the shell's `PATH`. Removed
+that Node version later? Run the installer with `--update`.
+
+Restart your AI client so it picks up the new tools. Another MCP client? Copy the `mokido` entry from a config the
+installer wrote (it prints the path) into yours. Verify anytime with:
 
 ```bash
 npx mokido --doctor   # or: node install.mjs --doctor
+npx mokido --uninstall  # remove it, see "Removing" below
+npx mokido --help     # all options; an unknown one changes nothing
 ```
 
 <details>
@@ -176,6 +183,16 @@ your client's MCP log when a newer version is out (see [the update check](#engin
 changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 Agents updating it for you follow the same steps in [AGENTS.md](AGENTS.md).
+
+### Removing
+
+```bash
+npx mokido@latest --uninstall     # from a clone: node install.mjs --uninstall
+```
+
+It takes the `mokido` entry out of every client config the installer knows (other servers and settings stay,
+the previous version is kept next to each file as `.bak`) and deletes its files in `~/.mokido`. Then restart
+your AI client and remove Mokido from the development plugins in Figma, which keeps that list itself.
 
 ---
 
@@ -522,10 +539,11 @@ mokido/
 
 ## Sources
 
-1. Seat and quota requirements for the official server — [Figma: Guide to the Figma MCP server](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server), [Figma Developer Docs: Rate limits & access](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/)
-2. Token reduction measured on a 6-card layout fixture that mimics real REST output: 20,587 B raw → 2,862 B Pseudo-JSX (86.1%) / 1,912 B tree (90.7%). The fixture is checked in and asserted — run `node tests/optimizer.test.js` to reproduce the exact figures.
+1. Official server: plans and seats — [Guide to the Figma MCP server](https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server); quotas — [Rate limits & access](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/); writing and the output cap — [Write to canvas](https://developers.figma.com/docs/figma-mcp-server/write-to-canvas/). Writing is free during the beta and will become a paid, usage-based feature, per [Figma's FAQ](https://help.figma.com/hc/en-us/articles/39252411778583).
+2. Reading files through the REST API on a View or Collab seat, any plan — [REST API rate limits](https://developers.figma.com/docs/rest-api/rate-limits/). The same limit applies to Mokido's optional REST tools.
+3. Token reduction measured on a 6-card layout fixture that mimics real REST output: 20,587 B raw → 2,862 B Pseudo-JSX (86.1%) / 1,912 B tree (90.7%). The fixture is checked in and asserted — run `node tests/optimizer.test.js` to reproduce the exact figures.
 
-Comparison reflects publicly documented behaviour as of August 2026. Alternatives are actively
+Comparison reflects publicly documented behaviour as of December 2026; ❌ means we found no such feature in the project's docs. Alternatives are actively
 developed — verify current capabilities before making a decision on this table alone.
 
 ---

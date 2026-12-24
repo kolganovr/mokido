@@ -306,6 +306,15 @@ console.log("\n== syntax check before the plugin ==");
   const plug = srv.buildErrorEnvelope(Object.assign(new Error("boom"), { code: "X", line: 9, column: 4, at: "foo();" }));
   check("plugin failures pass line / column / at through", plug.line === 9 && plug.column === 4 && plug.at === "foo();", plug);
   check("...and are absent when the plugin sent none", !("line" in srv.buildErrorEnvelope(new Error("plain"))));
+
+  // T-158: a script that failed halfway leaves its layers on the canvas; the reply names them.
+  const half = srv.buildErrorEnvelope(Object.assign(new Error("boom"), { created: ["1:2", "1:3"], modified: ["4:5"], checkpoint_id: "cp_1" }));
+  check("a failure names what it left on the canvas", JSON.stringify([half.created, half.modified, half.checkpoint_id]) === '[["1:2","1:3"],["4:5"],"cp_1"]', half);
+  check("...and says to fix it or roll it back, not to rerun", /still on the canvas/.test(half.note) && /figma_rollback/.test(half.note), half.note);
+  const many = srv.buildErrorEnvelope(Object.assign(new Error("boom"), { created: Array.from({ length: 300 }, (_, i) => "1:" + i), checkpoint_id: "cp_1" }));
+  check("...at most 20 ids, with the total", many.created.length === 20 && many.created_count === 300 && !("modified" in many) && JSON.stringify(many).length < 700, many);
+  const clean = srv.buildErrorEnvelope(new Error("plain"));
+  check("...and nothing when the script changed nothing", !("created" in clean) && !("checkpoint_id" in clean) && !("note" in clean), clean);
 }
 
 console.log("\n== figma_inspect generated code ==");

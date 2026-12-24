@@ -486,21 +486,19 @@ sc("execute-font-load-never-finishing-is-taken-as-done", { timerScale: 0.004 }, 
   await c.exec("return 'second';");
 });
 // T-007: a load that never finishes is taken as done, but the write error names the font.
-// timerScale 0.05: 5.5 s of plugin time = 275 ms of wall time, so `virtualS` is plugin seconds.
+// Seconds are counted on the plugin's timers (stub.clock.timers), not on the wall clock: with a
+// 20x time scale a 30 ms hiccup of a busy machine used to look like half a second.
 const { FONT_MEMO_PRELUDE } = require("../figma/lib/script-prep.js");
-const virtualS = (t0, scale) => (Date.now() - t0) / 1000 / scale;
 sc("execute-missing-font-write-fails-with-font-load-timeout-naming-it", { timerScale: 0.05 }, async (c) => {
   c.stub.hooks.hangFonts = (f) => f.family === "Ghost";
   c.stub.hooks.strictFonts = true;
-  const t0 = Date.now();
   await c.exec("await ensureFont('Ghost', 'Regular'); const t = figma.createText(); t.fontName = { family: 'Ghost', style: 'Regular' }; return t.id;");
-  c.note("within5_5s", virtualS(t0, 0.05) <= 5.5);
+  c.note("within5_5s", c.stub.clock.timers <= 5500);
 });
 sc("execute-three-hung-inter-fonts-start-the-script-within-one-timeout", { timerScale: 0.05 }, async (c) => {
   c.stub.hooks.hangFonts = (f) => f.family === "Inter";
-  const t0 = Date.now();
   await c.exec("return 'started';");
-  c.note("startedWithin5_5s", virtualS(t0, 0.05) <= 5.5);
+  c.note("startedWithin5_5s", c.stub.clock.timers > 0 && c.stub.clock.timers <= 5500);
 });
 sc("execute-retry-after-font-load-timeout-calls-loadFontAsync-again", { timerScale: 0.05 }, async (c) => {
   let calls = 0;
@@ -776,7 +774,7 @@ sc("find_components-deleted-component-is-skipped", async (c) => {
 sc("find_components-page-that-fails-to-scan-is-skipped", async (c) => {
   componentsDoc(c);
   const bad = c.page("Broken");
-  bad.findAll = () => { throw new Error("cannot scan"); };
+  c.stub.setMethod(bad, "findAll", () => { throw new Error("cannot scan"); });
   await c.send(FC({ query: "button" }));
 });
 sc("find_components-non-string-query-is-an-error", async (c) => {
@@ -908,12 +906,12 @@ sc("insert_component_instance-text-override-write-failure-leaves-it-unapplied", 
   const comp = c.add("COMPONENT", { name: "Locked", componentProperties: {} });
   c.add("TEXT", { name: "Label", characters: "x" }, comp);
   const orig = comp.createInstance;
-  comp.createInstance = function () {
+  c.stub.setMethod(comp, "createInstance", function () {
     const inst = orig.call(this);
     const t = inst.children[0];
     Object.defineProperty(t, "characters", { get() { return "x"; }, set() { throw new Error("font missing"); } });
     return inst;
-  };
+  });
   await c.send(IC({ component_name: "Locked", text_overrides: { Label: "y" } }));
 });
 sc("insert_component_instance-into-target-parent", async (c) => {
@@ -1325,7 +1323,7 @@ sc("rollback-reports-nodes-it-cannot-find-or-remove", async (c) => {
   const { hero } = cardDoc(c);
   const [r] = await c.exec(L("const f = figma.createFrame(); const g = figma.createFrame(); bridge.snapshot(figma.getNodeById('" + hero.id + "')); figma.getNodeById('" + hero.id + "').x = 5; return [f.id, g.id];"));
   const ids = r.result;
-  c.get(ids[0]).remove = () => { throw new Error("locked node"); };
+  c.stub.setMethod(c.get(ids[0]), "remove", () => { throw new Error("locked node"); });
   hero.remove();
   await c.send(RB({ checkpoint_id: r.checkpointId }));
 });
@@ -1371,8 +1369,8 @@ sc("list_checkpoints-bridge-api-shows-the-same-journal", async (c) => {
 // ---- undo steps and zoom, asserted directly (no fixtures) -------------------
 async function undoAndZoomChecks() {
   // One document per case; run() reports what a single message did.
-  const setup = () => {
-    const stub = createFigmaStub();
+  const setup = (doc) => {
+    const stub = createFigmaStub(doc);
     const send = loadPlugin(stub);
     const user = stub.add("FRAME", { name: "User frame", x: 500, y: 500 });
     const other = stub.add("FRAME", { name: "Other", x: 900, y: 500 });
@@ -1417,16 +1415,27 @@ async function undoAndZoomChecks() {
   r = await t.exec("const a = figma.createFrame(); figma.getNodeById('" + page2.id + "').appendChild(a); return figma.createFrame().id;", { writes: true });
   is("nodes on two pages: only the current page is zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
 
-  // In Figma the methods of the figma object are read-only.
+  // In Figma the methods of the figma object are read-only, and so are the stub's.
   t = setup();
-  for (const k of Object.keys(t.stub.figma)) {
-    if (typeof t.stub.figma[k] === "function") Object.defineProperty(t.stub.figma, k, { writable: false, configurable: false });
-  }
   for (const make of ["createFrame", "createText", "createSection"]) {
     r = await t.exec("return figma." + make + "().id;", { writes: true });
     is(make + " on a read-only figma object is journaled and zoomed to", r, { ok: true, undo: 1, zoom: [[r.result.result]] });
   }
   is("and can be rolled back", await t.run({ type: "ROLLBACK", checkpoint_id: "last" }), { ok: true, undo: 1, zoom: [] });
+
+  // loadFontAsync goes through the plugin's own argument check on the read-only figma object too:
+  // directly, behind the server's prelude, and inside a module.
+  for (const [where, code] of [
+    ["a script", "await figma.loadFontAsync('Inter');"],
+    ["a script with the server prelude", FONT_MEMO_PRELUDE + "await figma.loadFontAsync('Inter');"],
+    ["a module", "await bridge.define('f', 'module.exports = { load: () => figma.loadFontAsync(\\'Inter\\') };').load();"]
+  ]) {
+    r = await t.exec(code, { writes: true });
+    check("loadFontAsync('Inter') in " + where + " is FONT_BAD_ARGS with the { family, style } hint",
+      r.result.code === "FONT_BAD_ARGS" && /\{ family: string, style: string \}/.test(r.result.error), JSON.stringify(r.result));
+  }
+  r = await t.exec(FONT_MEMO_PRELUDE + "await ensureFont('Inter', 'Bold'); return figma.getNodeById('" + t.other.id + "').clone().id;", { writes: true });
+  check("clone() behind the server prelude is journaled", r.result.created.join() === r.result.result, JSON.stringify(r.result));
 
   // Rollback must never delete what was there before the call.
   t = setup();
@@ -1443,14 +1452,32 @@ async function undoAndZoomChecks() {
   back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
   check("rollback removes a new frame with new content", back.result.success && !back.result.result.kept && !alive(r.result.result), JSON.stringify(back.result));
 
+  // clone() and createInstance() are methods of a node, read-only in Figma.
+  t = setup();
+  const comp0 = t.stub.add("COMPONENT", { name: "Chip", x: 1500, y: 0 });
+  const layers = () => t.stub.root.children[0].children.map(n => n.id).join();
+  const before = layers();
+  r = await t.exec("const a = figma.getNodeById('" + t.other.id + "'), c = figma.getNodeById('" + comp0.id + "');\nconst copy = a.clone(), inst = c.createInstance(); figma.currentPage.appendChild(inst); return [copy.id, inst.id];", { writes: true });
+  is("clone() and createInstance() are journaled and zoomed to", r, { ok: true, undo: 1, zoom: [r.result.result] });
+  check("clone() and createInstance() are reported as created", JSON.stringify(r.result.created) === JSON.stringify(r.result.result) && !!r.result.checkpointId, JSON.stringify(r.result.created));
+  back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("rollback removes them and nothing else", back.result.success && back.result.result.removed.length === 2 && layers() === before, JSON.stringify(back.result));
+  check("the first script leaves no throwaway layers behind", !t.stub.get("1:40") && r.result.result[0] === "1:4", JSON.stringify(r.result.result));
+  r = await t.exec("const c = figma.getNodeById('" + t.other.id + "').clone(); c.appendChild(figma.getNodeById('" + comp0.id + "')); return c.id;", { writes: true });
+  back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("rollback keeps a clone that holds an older layer", back.result.success === false && /Ctrl\+Z/.test(back.result.error) && alive(comp0.id) && alive(r.result.result), JSON.stringify(back.result));
+  r = await t.exec("const a = 1;\n  figma.currentPage.clone(); a.clone();", { writes: true });
+  check("clone() where there is none: line and hint are those of the script",
+    r.result.line === 2 && r.result.at === "figma.currentPage.clone(); a.clone();" && r.result.code === "NOT_A_FUNCTION", JSON.stringify(r.result));
+
   t = setup();
   t.stub.hooks.notifyThrows = (text) => / done!$/.test(text);
-  is("a failure after the undo step does not add a second one", await t.exec("figma.createRectangle().x = 700; return 1;", { writes: true }), { ok: false, undo: 1, zoom: [["1:15"]] });
+  is("a failure after the undo step does not add a second one", await t.exec("figma.createRectangle().x = 700; return 1;", { writes: true }), { ok: false, undo: 1, zoom: [["1:3"]] });
 
   t = setup();
   t.stub.hooks.failUndo = true;
   is("a throwing commitUndo keeps the write successful", await t.exec("figma.getNodeById('" + t.other.id + "').x = 1;", { writes: true }), { ok: true, undo: 1, zoom: [] });
-  delete t.stub.figma.commitUndo;
+  t = setup({ noCommitUndo: true });
   is("a missing commitUndo keeps the write successful", await t.exec("figma.getNodeById('" + t.other.id + "').x = 2;", { writes: true }), { ok: true, undo: 0, zoom: [] });
 
   t = setup();
@@ -1499,6 +1526,7 @@ async function main() {
     names.add(s.name);
   }
   for (const s of SCENARIOS) {
+    current = s.name;
     const file = path.join(FIX_DIR, s.name + ".json");
     let record;
     try { record = await runScenario(s); }
@@ -1510,7 +1538,9 @@ async function main() {
     const d = firstDiff(JSON.parse(text), expected);
     check(s.name, d === null, d && cut(d));
   }
+  current = "undo and zoom checks";
   await undoAndZoomChecks();
+  current = "after the last scenario";
   // A fixture without a scenario is a deleted/renamed scenario nobody noticed.
   for (const f of fs.readdirSync(FIX_DIR)) {
     if (f.endsWith(".json") && !names.has(f.slice(0, -5))) {
@@ -1527,18 +1557,27 @@ async function main() {
   process.exitCode = failures ? 1 : 0;
 }
 
+// A run that ends red must say why on a FAIL line, whatever ended it: a crash outside any
+// scenario, a late timer or promise after the last check, an await that never resolved.
 let finished = false;
-process.on("exit", () => {
-  if (!finished) { console.log("  FAIL run did not finish (a scenario awaited something that never resolved)"); process.exitCode = 1; }
+let current = "setup";
+const crash = (what) => (e) => {
+  console.log("  FAIL " + what + " during: " + current + "  -> " + (e && e.stack || e));
+  finished = true;
+  process.exit(1);
+};
+process.on("uncaughtException", crash("uncaught exception"));
+process.on("unhandledRejection", crash("unhandled rejection"));
+process.on("exit", (code) => {
+  if (!finished) { console.log("  FAIL run did not finish, stuck in: " + current + " (it awaited something that never resolved), exit code " + code); process.exitCode = 1; }
 });
-main().catch((e) => { console.error(e); process.exitCode = 1; finished = true; });
+main().catch(crash("test runner error"));
 
 // QUIRKS pinned by the fixtures (current behaviour, not endorsed; fix on purpose and re-record):
 // - FIND_COMPONENTS: multi-token ("icon arrow") and typo queries get ranked as candidates but are dropped by the
 //   detail re-check, so they return [] unless the description/variant values contain the query; limit 0 returns 1 item;
 //   an array in text_overrides is accepted ("0" shows up as a missed key).
-// - INSERT_COMPONENT_INSTANCE: `created` lists the instance id twice (createInstance patch + recordCreated);
-//   `properties` are ignored for a plain COMPONENT (only applied for COMPONENT_SET variants); the warnings are
+// - INSERT_COMPONENT_INSTANCE: `properties` are ignored for a plain COMPONENT (only applied for COMPONENT_SET variants); the warnings are
 //   reported twice (result.warnings and top-level warnings).
 // - EXECUTE: selecting an existing top-level frame at 0,0 moves it (autoPositionIfColliding on selection,
 //   skipped for a read the server marked writes: false);

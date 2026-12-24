@@ -77,6 +77,24 @@ function createAlSim() {
       }
       return;
     }
+    if (d.layoutWrap === "WRAP" && wrapBox === "pack") { // rows filled left to right; MIN / CENTER / MAX inside the row
+      const avail = W - p[1] - p[3], rows = [];
+      for (const c of flow) {
+        const s = childSize(c), r = rows[rows.length - 1];
+        if (r && r.w + d.itemSpacing + s.w <= avail + 0.01) { r.items.push([c, s, r.w + d.itemSpacing]); r.w += d.itemSpacing + s.w; r.h = Math.max(r.h, s.h); }
+        else rows.push({ items: [[c, s, 0]], w: s.w, h: s.h });
+      }
+      let y = p[0];
+      for (const r of rows) {
+        const lead = d.primaryAxisAlignItems === "CENTER" ? (avail - r.w) / 2 : d.primaryAxisAlignItems === "MAX" ? avail - r.w : 0;
+        for (const [c, s, x] of r.items) {
+          const off = d.counterAxisAlignItems === "CENTER" ? (r.h - s.h) / 2 : d.counterAxisAlignItems === "MAX" ? r.h - s.h : 0;
+          place(c, ox + p[3] + lead + x, oy + y + off, s.w, sizing(c, "v") === "FILL" ? r.h : s.h, res, wrapBox);
+        }
+        y += r.h + (d.counterAxisSpacing || 0);
+      }
+      return;
+    }
     if (d.layoutWrap === "WRAP") { for (const c of flow) { const b = wrapBox ? wrapBox(c) : null; place(c, ox + (b ? b.x : c.x), oy + (b ? b.y : c.y), c.width, c.height, res, wrapBox); } return; }
     const mainAvail = (horiz ? W : H) - (horiz ? p[1] + p[3] : p[0] + p[2]), crossAvail = (horiz ? H : W) - (horiz ? p[0] + p[2] : p[1] + p[3]);
     const gap = d.itemSpacing || 0;

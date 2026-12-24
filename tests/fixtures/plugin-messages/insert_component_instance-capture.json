@@ -17,7 +17,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:28",
+      "instanceId": "1:16",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -28,11 +28,10 @@
      "screenshot": "iVBORw0KGgo=",
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:28",
+     "targetId": "1:16",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:28",
-      "1:28"
+      "1:16"
      ],
      "modified": [],
      "warnings": [],
@@ -333,7 +332,7 @@
       "componentProperties": {}
      },
      {
-      "id": "1:28",
+      "id": "1:16",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -357,7 +356,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:29",
+        "id": "1:17",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -380,7 +379,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:30",
+        "id": "1:18",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -406,7 +405,7 @@
      }
     ],
     "selection": [
-     "1:28"
+     "1:16"
     ]
    },
    {
@@ -510,7 +509,7 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:28"
+    "1:16"
    ]
   ],
   "notifies": [
@@ -536,7 +535,7 @@
   ],
   "exports": [
    {
-    "id": "1:28",
+    "id": "1:16",
     "settings": {
      "format": "PNG",
      "constraint": {

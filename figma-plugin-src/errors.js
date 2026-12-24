@@ -39,6 +39,20 @@ const BRIDGE_ERROR_HINTS = [
           "with new ids. Keep the returned reference or re-fetch with figma.getNodeById."
   },
   {
+    test: /\bFILL can only be set/i,
+    code: "FILL_BEFORE_APPEND",
+    hint: "layoutSizingHorizontal / layoutSizingVertical = \"FILL\" works only on a child already inside an AutoLayout parent: " +
+          "parent.appendChild(node) first, then set FILL. It also fails when the parent has layoutMode \"NONE\" or the node has " +
+          "layoutPositioning \"ABSOLUTE\": there use resize() and constraints."
+  },
+  {
+    test: /Unable to establish connection to Figma/i,
+    code: "FIGMA_NETWORK",
+    hint: "This is Figma failing to reach its own servers, not the Mokido bridge. Do not send the same script again in a row: " +
+          "check with one cheap figma_inspect what was applied, then retry once in smaller steps. If the script sets reactions on layers inside an INSTANCE, " +
+          "try them on the main component. If it repeats, ask the user to check that Figma is online."
+  },
+  {
     test: /in set_(width|height)|Cannot resize|fixed dimensions/i,
     code: "AUTOLAYOUT_HUG_RESIZE",
     hint: "AutoLayout frames ignore resize on axes set to AUTO (hug). Set primaryAxisSizingMode / " +

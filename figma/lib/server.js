@@ -3,7 +3,7 @@ const http = require("http");
 const { BRIDGE_PORT, ALLOWED_ORIGINS, MAX_WS_MESSAGE_BYTES, MAX_HTTP_BODY_BYTES, SERVER_VERSION, SERVER_BUILD, TIMEOUTS, ECONOMY, FIGMA_DIR } = require("./config");
 const { state, wsClients, pendingCommands, wakeClientWaiters } = require("./state");
 const { isAuthorized, isOriginAllowed } = require("./auth");
-const { jobs, settleCommand, errorLocation, failCommandsOfClient, readJobSnapshot, takeLate } = require("./jobs");
+const { jobs, settleCommand, errorDetails, failCommandsOfClient, readJobSnapshot, takeLate } = require("./jobs");
 const { tryBecomeMaster, attachServer } = require("./master");
 const { sendCommandToPlugin, listTargets } = require("./dispatch");
 const { logExit, logRole } = require("./journal");
@@ -374,7 +374,7 @@ const bridgeServer = http.createServer((req, res) => {
       } catch (err) {
         const late = takeLate(origin);
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ success: false, error: err.message, code: err.code || null, ...errorLocation(err), ...(late ? { __late: late } : {}) }));
+        res.end(JSON.stringify({ success: false, error: err.message, code: err.code || null, ...errorDetails(err), ...(late ? { __late: late } : {}) }));
       }
     }).catch((err) => {
       if (res.writableEnded) return;

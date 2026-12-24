@@ -14,8 +14,8 @@
      "success": true,
      "description": "AI Command Execution",
      "result": [
-      "1:13",
-      "1:14"
+      "1:1",
+      "1:2"
      ],
      "resultStashed": true,
      "screenshot": null,
@@ -32,11 +32,11 @@
      "beforeScreenshot": null,
      "captureNote": null,
      "targetName": "A, B",
-     "targetId": "1:13,1:14",
+     "targetId": "1:1,1:2",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:13",
-      "1:14"
+      "1:1",
+      "1:2"
      ],
      "modified": [],
      "warnings": [],
@@ -54,7 +54,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "FRAME",
       "name": "A",
       "visible": true,
@@ -72,7 +72,7 @@
       "clipsContent": false
      },
      {
-      "id": "1:14",
+      "id": "1:2",
       "type": "FRAME",
       "name": "B",
       "visible": true,
@@ -96,8 +96,8 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:13",
-    "1:14"
+    "1:1",
+    "1:2"
    ]
   ],
   "notifies": [
@@ -123,7 +123,7 @@
   ],
   "exports": [
    {
-    "id": "1:13",
+    "id": "1:1",
     "settings": {
      "format": "PNG",
      "constraint": {
@@ -133,7 +133,7 @@
     }
    },
    {
-    "id": "1:14",
+    "id": "1:2",
     "settings": {
      "format": "PNG",
      "constraint": {

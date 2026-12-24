@@ -11,9 +11,10 @@
 if (typeof WebSocket !== "function") require("./helpers/ws-skip").wsMissing("token-economy");
 const path = require("path");
 const { spawn } = require("child_process");
+const { testPort } = require("./helpers/test-port");
 
 const SERVER_PATH = path.join(__dirname, "..", "figma", "index.js");
-const PORT = 18766;
+const PORT = testPort(18766);
 const TOKEN = "economy-test-token";
 const BASE_ENV = {
   FIGMA_BRIDGE_PORT: String(PORT),

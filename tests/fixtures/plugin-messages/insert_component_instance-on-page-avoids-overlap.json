@@ -14,7 +14,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:29",
+      "instanceId": "1:17",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -25,11 +25,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:29",
+     "targetId": "1:17",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:29",
-      "1:29"
+      "1:17"
      ],
      "modified": [],
      "warnings": [],
@@ -51,7 +50,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:32",
+      "instanceId": "1:20",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -62,11 +61,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:32",
+     "targetId": "1:20",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:32",
-      "1:32"
+      "1:20"
      ],
      "modified": [],
      "warnings": [],
@@ -491,7 +489,7 @@
       "clipsContent": false
      },
      {
-      "id": "1:29",
+      "id": "1:17",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -515,7 +513,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:30",
+        "id": "1:18",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -538,7 +536,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:31",
+        "id": "1:19",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -563,7 +561,7 @@
       ]
      },
      {
-      "id": "1:32",
+      "id": "1:20",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -587,7 +585,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:33",
+        "id": "1:21",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -610,7 +608,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:34",
+        "id": "1:22",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -636,17 +634,17 @@
      }
     ],
     "selection": [
-     "1:32"
+     "1:20"
     ]
    }
   ],
   "currentPage": "0:3",
   "viewport": [
    [
-    "1:29"
+    "1:17"
    ],
    [
-    "1:32"
+    "1:20"
    ]
   ],
   "notifies": [

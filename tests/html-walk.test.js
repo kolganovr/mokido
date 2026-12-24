@@ -102,6 +102,16 @@ function walk(body, width) {
   const s3 = walk(node("body", {}, [st], {}, [0, 0, 400, 300])).nodes.find((n) => n.tag === "svg").svg;
   check("<style> inside the svg: currentColor -> the svg's color", /\.a\{fill:#050607\}/.test(s3), s3);
 }
+// ---------- T-117: margins of flex children
+{
+  const m = { marginTop: "4px", marginRight: "0px", marginBottom: "0px", marginLeft: "-12.5px" };
+  const flexKid = node("div", { class: "kid" }, [], m, [0, 0, 40, 20]), plainKid = node("div", { class: "bare" }, [], {}, [50, 0, 40, 20]);
+  const blockKid = node("p", { class: "block" }, [text("x")], m, [0, 60, 40, 20]);
+  const t = walk(node("body", {}, [node("div", {}, [flexKid, plainKid], { display: "flex" }, [0, 0, 400, 40]), blockKid], {}, [0, 0, 400, 300]));
+  const by = (cls) => t.nodes.find((n) => n.classes.includes(cls));
+  check("walker: a flex child carries its computed margin [top, right, bottom, left]", JSON.stringify(by("kid").margin) === "[4,0,0,-12.5]", by("kid").margin);
+  check("walker: no margin field when it is zero or the parent is not flex", !("margin" in by("bare")) && !("margin" in by("block")));
+}
 // the walker is embedded into ui.html by the build: no new top-level state beyond functions/vars
 {
   const w = fs.readFileSync(path.join(__dirname, "..", "figma-plugin-src", "html-walk.js"), "utf8");

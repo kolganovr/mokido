@@ -228,6 +228,11 @@ function htmlWalkEl(c, el, parentId, ancDecl, ancTok) {
       style: htmlWalkStyle(cs, rect, false),
       declared: declared, tokens: tokens
     };
+    // T-117: used margins of a flex child, [top, right, bottom, left]; only when there are any
+    if (parentId !== null && c.nodes[parentId].flex) {
+      var mg = [htmlWalkPx(cs.marginTop), htmlWalkPx(cs.marginRight), htmlWalkPx(cs.marginBottom), htmlWalkPx(cs.marginLeft)];
+      if (mg.some(function (v) { return v !== 0; })) node.margin = mg;
+    }
     if (isSvg) node.svg = htmlWalkSvg(el, rect, c.win);
     if (isImg) {
       node.src = el.currentSrc || el.getAttribute("src") || null;

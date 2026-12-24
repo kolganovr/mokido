@@ -17,7 +17,12 @@
      "durationMs": 0,
      "line": 1,
      "column": 45,
-     "at": "figma.createFrame().name = 'partial'; throw new Error('late failure');"
+     "at": "figma.createFrame().name = 'partial'; throw new Error('late failure');",
+     "created": [
+      "1:1"
+     ],
+     "modified": [],
+     "checkpointId": "cp_loyw3v28_1"
     }
    ]
   },
@@ -37,7 +42,7 @@
       "checkpoint_id": "cp_loyw3v28_1",
       "label": "AI Command Execution",
       "removed": [
-       "1:13"
+       "1:1"
       ],
       "restored": [],
       "missing": []

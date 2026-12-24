@@ -17,6 +17,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const H = require("./helpers/server-harness");
+const { testPort } = require("./helpers/test-port");
 const { sleep, startServer, waitMaster, waitClients, waitFor, bridgeStatus, startFakePlugin, HANG, ROOT } = H;
 
 const FIX_DIR = path.join(__dirname, "fixtures", "golden-tools");
@@ -297,7 +298,7 @@ const REST_ROUTES = {
 // ================================================================ groups
 async function groupMain() {
   console.log("\n== live + REST tools on one server (token, legacy on, one plugin) ==");
-  const g = await bootGroup(18801, { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test", FIGMA_MCP_LEGACY_TOOLS: "1" }, fetchRoutes: REST_ROUTES, withFetchLog: true });
+  const g = await bootGroup(testPort(18801), { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test", FIGMA_MCP_LEGACY_TOOLS: "1" }, fetchRoutes: REST_ROUTES, withFetchLog: true });
   try {
     golden("protocol--initialize", { result: norm(g.init.result) });
     const ping = await g.server.call("ping", {});
@@ -602,7 +603,7 @@ async function groupMain() {
 
 async function groupBare() {
   console.log("\n== no plugin, no REST token (default config) ==");
-  const g = await bootGroup(18802, { plugins: [] });
+  const g = await bootGroup(testPort(18802), { plugins: [] });
   try {
     golden("protocol--framed-ping", { result: norm((await g.server.callFramed("ping", {})).result) });
     golden("protocol--framed-tools-call", { result: describeResult((await g.server.callFramed("tools/call", { name: "figma_list_targets", arguments: {} })).result) });
@@ -629,7 +630,7 @@ async function groupBare() {
 
 async function groupTargets() {
   console.log("\n== target routing, three documents ==");
-  const g = await bootGroup(18803, { plugins: [{ name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }], env: { FIGMA_MCP_TIMEOUT_FAST_MS: "700" } });
+  const g = await bootGroup(testPort(18803), { plugins: [{ name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }], env: { FIGMA_MCP_TIMEOUT_FAST_MS: "700" } });
   try {
     // Gamma connected last, so it holds the focus
     await rec(g, "targets--list-three", "figma_list_targets", {});
@@ -650,7 +651,7 @@ async function groupTargets() {
     await rec(g, "targets--long-write-becomes-job", "figma_execute_code", { code: "return 1;", async: true, target: "Alpha" }, () => HANG);
     await rec(g, "targets--timeout-names-the-busy-job", "figma_get_variables", { target: "Alpha" }, () => HANG);
     // a plugin that disconnects with a command in flight
-    const delta = startFakePlugin({ port: 18803, token: TOKEN, fileName: "Delta" });
+    const delta = startFakePlugin({ port: testPort(18803), token: TOKEN, fileName: "Delta" });
     await delta.opened;
     await waitClients(g.server, 3);
     await waitFor(() => delta.acks.length > 0, 4000, "Delta ack");
@@ -663,8 +664,8 @@ async function groupTargets() {
 
 async function groupProxy() {
   console.log("\n== a second server on the same port is a proxy ==");
-  const g = await bootGroup(18804, { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, fetchRoutes: REST_ROUTES });
-  const proxy = startServer({ port: 18804, env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, fetchRoutes: REST_ROUTES });
+  const g = await bootGroup(testPort(18804), { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, fetchRoutes: REST_ROUTES });
+  const proxy = startServer({ port: testPort(18804), env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, fetchRoutes: REST_ROUTES });
   try {
     await proxy.initialize();
     await proxy.waitStderr(/already in use/);
@@ -696,7 +697,7 @@ async function groupProxy() {
 
 async function groupPoll() {
   console.log("\n== a plugin that long-polls over HTTP ==");
-  const g = await bootGroup(18805, { plugins: [] });
+  const g = await bootGroup(testPort(18805), { plugins: [] });
   try {
     const pollUrl = `http://127.0.0.1:${g.port}/poll?token=${TOKEN}`;
     const poll = fetch(pollUrl).then((r) => r.json());
@@ -716,9 +717,9 @@ async function groupPoll() {
 async function groupListings() {
   console.log("\n== tools/list in the three configurations ==");
   const configs = [
-    { name: "default", env: {}, port: 18806 },
-    { name: "rest-token", env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, port: 18807 },
-    { name: "legacy", env: { FIGMA_MCP_LEGACY_TOOLS: "1" }, port: 18808 }
+    { name: "default", env: {}, port: testPort(18806) },
+    { name: "rest-token", env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test" }, port: testPort(18807) },
+    { name: "legacy", env: { FIGMA_MCP_LEGACY_TOOLS: "1" }, port: testPort(18808) }
   ];
   for (const c of configs) {
     const s = startServer({ port: c.port, env: c.env });

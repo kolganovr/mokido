@@ -19,7 +19,7 @@
      "success": true,
      "description": "Insert SVG \"idx\"",
      "result": {
-      "nodeId": "1:15",
+      "nodeId": "1:3",
       "name": "idx",
       "type": "FRAME",
       "width": 24,
@@ -29,10 +29,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "idx",
-     "targetId": "1:15",
+     "targetId": "1:3",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:15"
+      "1:3"
      ],
      "modified": [],
      "warnings": [],
@@ -60,7 +60,7 @@
      "success": true,
      "description": "Insert SVG \"xy\"",
      "result": {
-      "nodeId": "1:17",
+      "nodeId": "1:5",
       "name": "xy",
       "type": "FRAME",
       "width": 24,
@@ -70,10 +70,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "xy",
-     "targetId": "1:17",
+     "targetId": "1:5",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:17"
+      "1:5"
      ],
      "modified": [],
      "warnings": [],
@@ -100,7 +100,7 @@
      "success": true,
      "description": "Insert SVG \"page xy\"",
      "result": {
-      "nodeId": "1:19",
+      "nodeId": "1:7",
       "name": "page xy",
       "type": "FRAME",
       "width": 24,
@@ -110,10 +110,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "page xy",
-     "targetId": "1:19",
+     "targetId": "1:7",
      "checkpointId": "cp_loyw3v28_3",
      "created": [
-      "1:19"
+      "1:7"
      ],
      "modified": [],
      "warnings": [],
@@ -139,7 +139,7 @@
      "success": true,
      "description": "Insert SVG \"half xy\"",
      "result": {
-      "nodeId": "1:21",
+      "nodeId": "1:9",
       "name": "half xy",
       "type": "FRAME",
       "width": 24,
@@ -149,10 +149,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "half xy",
-     "targetId": "1:21",
+     "targetId": "1:9",
      "checkpointId": "cp_loyw3v28_4",
      "created": [
-      "1:21"
+      "1:9"
      ],
      "modified": [],
      "warnings": [],
@@ -188,7 +188,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:15",
+        "id": "1:3",
         "type": "FRAME",
         "name": "idx",
         "visible": true,
@@ -206,7 +206,7 @@
         "clipsContent": false,
         "children": [
          {
-          "id": "1:16",
+          "id": "1:4",
           "type": "VECTOR",
           "name": "Vector",
           "visible": true,
@@ -249,7 +249,7 @@
         "strokes": []
        },
        {
-        "id": "1:17",
+        "id": "1:5",
         "type": "FRAME",
         "name": "xy",
         "visible": true,
@@ -267,7 +267,7 @@
         "clipsContent": false,
         "children": [
          {
-          "id": "1:18",
+          "id": "1:6",
           "type": "VECTOR",
           "name": "Vector",
           "visible": true,
@@ -292,7 +292,7 @@
           "strokes": []
          },
          {
-          "id": "1:19",
+          "id": "1:7",
           "type": "FRAME",
           "name": "page xy",
           "visible": true,
@@ -310,7 +310,7 @@
           "clipsContent": false,
           "children": [
            {
-            "id": "1:20",
+            "id": "1:8",
             "type": "VECTOR",
             "name": "Vector",
             "visible": true,
@@ -335,7 +335,7 @@
             "strokes": []
            },
            {
-            "id": "1:21",
+            "id": "1:9",
             "type": "FRAME",
             "name": "half xy",
             "visible": true,
@@ -353,7 +353,7 @@
             "clipsContent": false,
             "children": [
              {
-              "id": "1:22",
+              "id": "1:10",
               "type": "VECTOR",
               "name": "Vector",
               "visible": true,
@@ -387,23 +387,23 @@
      }
     ],
     "selection": [
-     "1:21"
+     "1:9"
     ]
    }
   ],
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:15"
+    "1:3"
    ],
    [
-    "1:17"
+    "1:5"
    ],
    [
-    "1:19"
+    "1:7"
    ],
    [
-    "1:21"
+    "1:9"
    ]
   ],
   "notifies": [

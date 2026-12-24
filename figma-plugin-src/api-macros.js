@@ -136,8 +136,12 @@ function installBridgeMacros(api, ctx) {
       parent.insertChild(parent.children.indexOf(t), inst);
       const attempt = fn => { try { fn(); } catch (e) { /* property not applicable to this pair */ } };
       if (hasAutoLayout(parent)) {
+        // FILL belongs to the slot; HUG and FIXED describe the sketch's own content, and
+        // on the instance they would refit or freeze the component's size.
         ["layoutSizingHorizontal", "layoutSizingVertical", "layoutAlign", "layoutGrow", "layoutPositioning"].forEach(k => {
-          if (k in t && k in inst) attempt(() => { inst[k] = t[k]; });
+          if (!(k in t && k in inst)) return;
+          if (/^layoutSizing/.test(k) && t[k] !== "FILL") return;
+          attempt(() => { inst[k] = t[k]; });
         });
         if (t.layoutPositioning === "ABSOLUTE") attempt(() => { inst.x = t.x; inst.y = t.y; });
       } else {
@@ -150,6 +154,9 @@ function installBridgeMacros(api, ctx) {
       try { inst.remove(); } catch (e2) {}
       throw e;
     }
+    // Rollback can only delete the instance, not bring the original back: journal it when
+    // nothing older is lost (the original stays, or this checkpoint created it).
+    if (!remove || (activeCheckpoint && activeCheckpoint.created.includes(t.id))) recordCreated(inst);
     if (remove) t.remove();
     return inst;
   };

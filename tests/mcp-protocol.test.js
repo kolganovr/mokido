@@ -8,6 +8,7 @@
 // bridge get their own FIGMA_BRIDGE_PORT; the rest never call a LIVE tool.
 const path = require("path");
 const { spawn } = require("child_process");
+const { testPort } = require("./helpers/test-port");
 
 const SERVER_PATH = path.join(__dirname, "..", "figma", "index.js");
 
@@ -81,7 +82,7 @@ async function main() {
   console.log("\n== initialize / tools/list (no FIGMA_PERSONAL_ACCESS_TOKEN) ==");
   // Own port: figma_list_targets on a PROXY now reports the master's plugins,
   // so on a machine with a live bridge on 8765 this would not be empty.
-  const server = startServer({ FIGMA_PERSONAL_ACCESS_TOKEN: "", FIGMA_API_KEY: "", FIGMA_MCP_LEGACY_TOOLS: "", FIGMA_BRIDGE_PORT: "18764" });
+  const server = startServer({ FIGMA_PERSONAL_ACCESS_TOKEN: "", FIGMA_API_KEY: "", FIGMA_MCP_LEGACY_TOOLS: "", FIGMA_BRIDGE_PORT: String(testPort(18764)) });
   try {
     const init = await server.call("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "0" } });
     check("initialize responds with serverInfo.name", init.result && init.result.serverInfo && init.result.serverInfo.name === "mokido", init);
@@ -132,7 +133,7 @@ async function main() {
     // (not the shared 8765 the rest of this file deliberately avoids relying
     // on) so this assertion always exercises the master code path, even on a
     // machine where a real bridge instance already owns 8765.
-    const masterServer = startServer({ FIGMA_PERSONAL_ACCESS_TOKEN: "", FIGMA_MCP_LEGACY_TOOLS: "", FIGMA_BRIDGE_PORT: "18765" });
+    const masterServer = startServer({ FIGMA_PERSONAL_ACCESS_TOKEN: "", FIGMA_MCP_LEGACY_TOOLS: "", FIGMA_BRIDGE_PORT: String(testPort(18765)) });
     try {
       const execStart = Date.now();
       const exec = await masterServer.call("tools/call", { name: "figma_execute_code", arguments: { code: "1+1" } });

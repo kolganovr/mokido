@@ -15,7 +15,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:28",
+      "instanceId": "1:16",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -26,11 +26,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:28",
+     "targetId": "1:16",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:28",
-      "1:28"
+      "1:16"
      ],
      "modified": [],
      "warnings": [],
@@ -53,7 +52,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:31",
+      "instanceId": "1:19",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -64,11 +63,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:31",
+     "targetId": "1:19",
      "checkpointId": "cp_loyw3v28_2",
      "created": [
-      "1:31",
-      "1:31"
+      "1:19"
      ],
      "modified": [],
      "warnings": [],
@@ -91,7 +89,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:34",
+      "instanceId": "1:22",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -102,11 +100,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:34",
+     "targetId": "1:22",
      "checkpointId": "cp_loyw3v28_3",
      "created": [
-      "1:34",
-      "1:34"
+      "1:22"
      ],
      "modified": [],
      "warnings": [],
@@ -131,7 +128,7 @@
      "success": true,
      "description": "Insert Component \"Card\"",
      "result": {
-      "instanceId": "1:37",
+      "instanceId": "1:25",
       "name": "Card",
       "masterComponentId": "1:12",
       "masterName": "Card",
@@ -145,11 +142,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "Card",
-     "targetId": "1:37",
+     "targetId": "1:25",
      "checkpointId": "cp_loyw3v28_4",
      "created": [
-      "1:37",
-      "1:37"
+      "1:25"
      ],
      "modified": [],
      "warnings": [
@@ -452,7 +448,7 @@
       "componentProperties": {}
      },
      {
-      "id": "1:28",
+      "id": "1:16",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -476,7 +472,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:29",
+        "id": "1:17",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -499,7 +495,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:30",
+        "id": "1:18",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -524,7 +520,7 @@
       ]
      },
      {
-      "id": "1:31",
+      "id": "1:19",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -548,7 +544,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:32",
+        "id": "1:20",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -571,7 +567,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:33",
+        "id": "1:21",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -596,7 +592,7 @@
       ]
      },
      {
-      "id": "1:34",
+      "id": "1:22",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -620,7 +616,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:35",
+        "id": "1:23",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -643,7 +639,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:36",
+        "id": "1:24",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -668,7 +664,7 @@
       ]
      },
      {
-      "id": "1:37",
+      "id": "1:25",
       "type": "INSTANCE",
       "name": "Card",
       "visible": true,
@@ -692,7 +688,7 @@
       "mainComponent": "1:12",
       "children": [
        {
-        "id": "1:38",
+        "id": "1:26",
         "type": "TEXT",
         "name": "Title",
         "visible": true,
@@ -715,7 +711,7 @@
         "textAutoResize": "WIDTH_AND_HEIGHT"
        },
        {
-        "id": "1:39",
+        "id": "1:27",
         "type": "TEXT",
         "name": "Body",
         "visible": true,
@@ -741,7 +737,7 @@
      }
     ],
     "selection": [
-     "1:37"
+     "1:25"
     ]
    },
    {
@@ -845,16 +841,16 @@
   "currentPage": "0:1",
   "viewport": [
    [
-    "1:28"
+    "1:16"
    ],
    [
-    "1:31"
+    "1:19"
    ],
    [
-    "1:34"
+    "1:22"
    ],
    [
-    "1:37"
+    "1:25"
    ]
   ],
   "notifies": [

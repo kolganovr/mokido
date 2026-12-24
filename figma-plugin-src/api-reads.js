@@ -32,8 +32,8 @@ function installBridgeReads(api, ctx) {
         "globalThis": "shared and persists between calls, but prefer bridge.state"
       },
       checkpoints:
-        "bridge.checkpoint(label) opens a rollback journal; every figma.create*() call made " +
-        "while it is open is recorded automatically. bridge.snapshot(node) records an existing " +
+        "bridge.checkpoint(label) opens a rollback journal; every figma.create*(), node.clone() and " +
+        "createInstance() call made while it is open is recorded automatically. bridge.snapshot(node) records an existing " +
         "node's common properties (x, y, size, fills, characters, opacity, visible) before you " +
         "mutate it. cp.commit() closes it; bridge.rollback(id | \"last\") undoes creations and " +
         "restores snapshotted properties. Deletions are never recoverable. The journal lives in " +
@@ -57,7 +57,7 @@ function installBridgeReads(api, ctx) {
       macros: {
         "bridge.setProps(instance, { Name: value })": "sets component properties by readable name (\"Label\" matches \"Label#12:3\", case-insensitive); INSTANCE_SWAP takes a component node or id; unknown name -> error listing the real properties and variants; returns the instance",
         "await bridge.setText(root, { layerNameOrId: \"text\" })": "loads every font of the node, sets characters on TEXT layers found by id or exact name under root; unknown layer -> error listing text layers; returns { set: [ids] }. Use it to replace text instead of `characters =`: it KEEPS font styles by words - font, size, colour, decoration, letter spacing (first word keeps its style, the tail from the first space keeps its own; with more styles word by word, extra words take the last). Also bridge.setText(textNodeOrId, \"new text\") for one TEXT node",
-        "await bridge.replaceWithInstance(target, component, { props, text, keepSize: false, remove: true })": "puts an instance of COMPONENT / COMPONENT_SET (default variant) / INSTANCE / id into target's slot (same index, position or AutoLayout sizing), applies props/text, removes target; returns the instance",
+        "await bridge.replaceWithInstance(target, component, { props, text, keepSize: false, remove: true })": "puts an instance of COMPONENT / COMPONENT_SET (default variant) / INSTANCE / id into target's slot (same index and position; in AutoLayout FILL carries over, otherwise the component keeps its own size; keepSize: true = target's size), applies props/text, removes target; returns the instance",
         "await bridge.fromHtml(html, { width: 1440, widths: [1440, 390], height: 900, parent, name, x, y })": "builds a screen from one HTML string (flex -> Auto Layout, text, fills, borders, shadows, svg); the plugin window must be open; returns { roots: [{ id, w, h }], layers, auto_layout, absolute_fallback, boxes_within_1px, warnings }. Prefer the figma_html tool",
         "bridge.shift(nodesOrIds, { dx: 0, dy: 0 })": "moves nodes by an offset; returns the count",
         "bridge.moveInto(nodesOrIds, container, { layout: \"none\" | \"row\" | \"column\", gap: 100, padding: 0 })": "reparents nodes; none keeps their canvas position, row/column lays them out; returns ids",
@@ -94,7 +94,8 @@ function installBridgeReads(api, ctx) {
   //   - CREATED nodes are caught automatically: while a checkpoint is open, the
   //     `figma` reference handed to the sandbox is a thin Proxy that records the
   //     id of anything returned by figma.create*() / createNodeFromSvg() /
-  //     createComponentFromNode(). Rollback removes them.
+  //     createComponentFromNode(). node.clone() and component.createInstance() are
+  //     recorded too, see clone-tracking.js. Rollback removes them.
   //   - MODIFIED nodes are only tracked when something explicitly calls
   //     bridge.snapshot(node) before mutating it (the bridge's own tool handlers
   //     — insert_component_instance, insert_svg, set_variables_mode — do this on

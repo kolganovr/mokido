@@ -17,7 +17,12 @@
      "durationMs": 0,
      "line": 1,
      "column": 1279,
-     "at": "(function (st) { const ms = st.__fontTimeoutMs || 5000; const done = st.__fontsLoaded || (st.__fontsLoaded = {}); const memo = (load, key) => { const m = new Ma"
+     "at": "(function (st) { const ms = st.__fontTimeoutMs || 5000; const done = st.__fontsLoaded || (st.__fontsLoaded = {}); const memo = (load, key) => { const m = new Ma",
+     "created": [
+      "1:1"
+     ],
+     "modified": [],
+     "checkpointId": "cp_loyw3v28_1"
     }
    ]
   },
@@ -38,7 +43,12 @@
      "durationMs": 0,
      "line": 1,
      "column": 1279,
-     "at": "(function (st) { const ms = st.__fontTimeoutMs || 5000; const done = st.__fontsLoaded || (st.__fontsLoaded = {}); const memo = (load, key) => { const m = new Ma"
+     "at": "(function (st) { const ms = st.__fontTimeoutMs || 5000; const done = st.__fontsLoaded || (st.__fontsLoaded = {}); const memo = (load, key) => { const m = new Ma",
+     "created": [
+      "1:2"
+     ],
+     "modified": [],
+     "checkpointId": "cp_loyw3v28_2"
     }
    ]
   }
@@ -52,7 +62,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "TEXT",
       "name": "Text",
       "visible": true,
@@ -75,7 +85,7 @@
       "textAutoResize": "WIDTH_AND_HEIGHT"
      },
      {
-      "id": "1:14",
+      "id": "1:2",
       "type": "TEXT",
       "name": "Text",
       "visible": true,

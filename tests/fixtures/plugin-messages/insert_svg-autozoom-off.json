@@ -21,7 +21,7 @@
      "success": true,
      "description": "Insert SVG \"Vector\"",
      "result": {
-      "nodeId": "1:13",
+      "nodeId": "1:1",
       "name": "SVG Vector",
       "type": "FRAME",
       "width": 24,
@@ -31,10 +31,10 @@
      "screenshot": null,
      "captureNote": null,
      "targetName": "SVG Vector",
-     "targetId": "1:13",
+     "targetId": "1:1",
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:13"
+      "1:1"
      ],
      "modified": [],
      "warnings": [],
@@ -52,7 +52,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "FRAME",
       "name": "SVG Vector",
       "visible": true,
@@ -70,7 +70,7 @@
       "clipsContent": false,
       "children": [
        {
-        "id": "1:14",
+        "id": "1:2",
         "type": "VECTOR",
         "name": "Vector",
         "visible": true,
@@ -98,7 +98,7 @@
      }
     ],
     "selection": [
-     "1:13"
+     "1:1"
     ]
    }
   ],

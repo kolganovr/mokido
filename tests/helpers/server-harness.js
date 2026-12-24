@@ -2,7 +2,8 @@
 // the server (stdio JSON-RPC), connects fake Figma plugins over a real
 // WebSocket, and gives the test a small client. No dependencies, Node >= 22.
 //
-// Ports: callers pass their own (golden-tools uses 18801-18820). Never 8765,
+// Ports: callers pass their own, through testPort() so that two checkouts tested
+// at once do not meet (golden-tools uses 18801-18820). Never 8765,
 // a live bridge on this machine must not be touched.
 // Node 18 has no global WebSocket client: suites that drive the server over one are skipped there (CI runs Node 18 and 22).
 if (typeof WebSocket !== "function") require("./ws-skip").wsMissing("server-harness");

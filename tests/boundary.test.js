@@ -6,6 +6,7 @@
 // No dependencies, Node >= 22. The plugin-side macro boundaries live in tests/bridge-runtime.test.js
 // ("macro boundaries (T-088)").
 const H = require("./helpers/server-harness");
+const { testPort } = require("./helpers/test-port");
 const { sleep, startServer, waitMaster, waitClients, startFakePlugin } = H;
 
 let failures = 0;
@@ -67,7 +68,7 @@ const specOf = (cmd) => { const m = /^const a = (.*);$/m.exec((cmd && cmd.code) 
 
 // ---------------------------------------------------------------- figma_inspect: when a similar-copies hint is added
 async function inspectHints() {
-  const s = await boot(18860);
+  const s = await boot(testPort(18860));
   const p = await plug(s, "Hints");
   await waitClients(s, 1);
   let reply = null;
@@ -114,7 +115,7 @@ async function inspectHints() {
 
 // ---------------------------------------------------------------- REST: simplify is on unless explicitly off
 async function restSimplify() {
-  const s = await boot(18861, { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test", FIGMA_MCP_LEGACY_TOOLS: "1" }, fetchRoutes: REST_ROUTES });
+  const s = await boot(testPort(18861), { env: { FIGMA_PERSONAL_ACCESS_TOKEN: "test", FIGMA_MCP_LEGACY_TOOLS: "1" }, fetchRoutes: REST_ROUTES });
   const nodeDefault = text(await s.tool("get_node", { file_key: "AbC123", node_ids: ["1:1"] }));
   const nodeTrue = text(await s.tool("get_node", { file_key: "AbC123", node_ids: ["1:1"], simplify: true }));
   const nodeFalse = text(await s.tool("get_node", { file_key: "AbC123", node_ids: ["1:1"], simplify: false }));
@@ -131,7 +132,7 @@ async function restSimplify() {
 
 // ---------------------------------------------------------------- overlay note on a flow read is per file
 async function overlayPerFile() {
-  const s = await boot(18862);
+  const s = await boot(testPort(18862));
   const HEADER = "OVERLAY SETTINGS (frame properties of the overlay target, not part of the action)";
   const flow = (trigger, overlay) => "#" + trigger + " ON_CLICK -> OVERLAY #" + overlay + ": BOTTOM_CENTER\n" + HEADER + "\n  position CENTER";
   const handlerFor = (trigger, overlay) => (cmd) => {

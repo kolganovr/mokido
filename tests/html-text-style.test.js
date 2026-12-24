@@ -24,7 +24,7 @@ const j = (x) => JSON.parse(JSON.stringify(x));
 const DS = JSON.parse(fs.readFileSync(path.join(FIX, "ds.json"), "utf8"));
 
 const mapCtx = vm.createContext({});
-["html-map.js", "html-ds.js", "html-inst.js"].forEach((f) => vm.runInContext(src(f), mapCtx));
+["html-map.js", "html-margin.js", "html-ds.js", "html-inst.js"].forEach((f) => vm.runInContext(src(f), mapCtx));
 function newBuild(stub) {
   const ctx = vm.createContext({ figma: stub.figma, console });
   ["components.js", "html-ds.js", "html-inst.js", "html-img.js", "html-font.js", "html-build.js"].forEach((f) => vm.runInContext(src(f), ctx));

@@ -63,7 +63,7 @@ function chunkByUtf8Bytes(str, maxBytes) {
 }
 
 function bridgeWrite(key, value) {
-  const str = String(value == null ? "" : value);
+  const str = untrackCreationCalls(String(value == null ? "" : value));
   const full = BRIDGE_KEY + key;
   // wipe any previous chunk tail before rewriting
   const prev = parseInt(figma.root.getPluginData(full + ":n") || "0", 10);
@@ -116,9 +116,9 @@ function bridgeCompile(name, source, bridgeApi) {
   // `source` are real declarations here, unlike anything declared via eval().
   let factory;
   try {
-    factory = new Function(
-      "exports", "module", "figma", "ensureFont", "bridge",
-      source + "\n;return module.exports;"
+    factory = compileTracked(
+      Function, ["exports", "module", "figma", "ensureFont", "bridge"],
+      untrackCreationCalls(source) + "\n;return module.exports;"
     );
   } catch (err) {
     throw new Error(
@@ -128,7 +128,7 @@ function bridgeCompile(name, source, bridgeApi) {
     );
   }
   const mod = { exports: {} };
-  const exported = factory(mod.exports, mod, figma, ensureFont, bridgeApi);
+  const exported = factory(mod.exports, mod, createTrackingFigma(), ensureFont, bridgeApi);
   const empty = !exported ||
     (typeof exported !== "function" &&
      (typeof exported !== "object" || Object.keys(exported).length === 0));

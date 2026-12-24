@@ -19,7 +19,7 @@
      "id": "e1",
      "success": true,
      "description": "AI Command Execution",
-     "result": "1:13",
+     "result": "1:1",
      "resultStashed": true,
      "screenshot": null,
      "screenshots": null,
@@ -29,7 +29,7 @@
      "targetId": null,
      "checkpointId": "cp_loyw3v28_1",
      "created": [
-      "1:13"
+      "1:1"
      ],
      "modified": [],
      "warnings": [],
@@ -47,7 +47,7 @@
     "visible": true,
     "children": [
      {
-      "id": "1:13",
+      "id": "1:1",
       "type": "FRAME",
       "name": "Frame",
       "visible": true,
@@ -66,7 +66,7 @@
      }
     ],
     "selection": [
-     "1:13"
+     "1:1"
     ]
    }
   ],
