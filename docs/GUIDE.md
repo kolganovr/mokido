@@ -130,6 +130,8 @@ There is no direct workaround — position through layout:
 bridge.setPosition(node, 24, 40);   // throws early, naming the remedy, if node is inside an INSTANCE
 ```
 
+**Children of an Auto Layout frame do not move either**, and Figma says nothing: the assignment to `x`/`y` is ignored. `bridge.setPosition` and `bridge.shift` throw instead, before moving anything; a plain `node.x = ...` stays silent.
+
 Design the layout so position is a *result*: `itemSpacing`, `primaryAxisAlignItems`, `counterAxisAlignItems` on the parent AutoLayout, or `layoutPositioning = "ABSOLUTE"` + constraints set on the **master component**, not the instance.
 
 **`figma.createComponentFromNode()` can freeze AutoLayout sizing.**

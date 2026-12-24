@@ -28,7 +28,14 @@ function installBridgeMacros(api, ctx) {
 
   // Figma forbids overriding relative-transform inside an INSTANCE. Fail with
   // the actual remedy instead of the raw platform error.
+  // Auto Layout is worse: there the assignment is ignored without an error.
   api.setPosition = function (node, x, y) {
+    assertMovable(node, x, y);
+    node.x = x; node.y = y;
+    return node;
+  };
+
+  function assertMovable(node, x, y) {
     let p = node.parent;
     while (p) {
       if (p.type === "INSTANCE") {
@@ -41,9 +48,15 @@ function installBridgeMacros(api, ctx) {
       }
       p = p.parent;
     }
-    node.x = x; node.y = y;
-    return node;
-  };
+    const moves = Math.abs(node.x - x) >= 0.01 || Math.abs(node.y - y) >= 0.01;
+    if (moves && hasAutoLayout(node.parent) && node.layoutPositioning !== "ABSOLUTE") {
+      throw new Error(
+        "Cannot move \"" + node.name + "\": its parent \"" + node.parent.name + "\" places it (Auto Layout), and Figma ignores x/y there. " +
+        "Change itemSpacing, padding or alignment of the parent, reorder with parent.insertChild(index, node), " +
+        "or set node.layoutPositioning = \"ABSOLUTE\" first to take it out of the flow."
+      );
+    }
+  }
 
   // --- write macros ---------------------------------------------------------
   // Set component properties by readable name: "Label" matches "Label#12:3"
@@ -171,6 +184,7 @@ function installBridgeMacros(api, ctx) {
     const dx = Number(o.dx) || 0;
     const dy = Number(o.dy) || 0;
     const nodes = macroNodes(nodesOrIds, "shift");
+    nodes.forEach(n => assertMovable(n, n.x + dx, n.y + dy)); // all of them first: no half-done move
     nodes.forEach(n => {
       trackModification(n);
       api.setPosition(n, n.x + dx, n.y + dy);
