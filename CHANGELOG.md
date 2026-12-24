@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 4.6.1 -- Undo sees every edit, clearer connection errors
+
+**In short.** Undo now covers what agents do most: plain edits of existing layers. Before, undoing the last action could leave such an edit in place and take back the step before it. It also returns the parent, order, sizing, component properties and text styles, and names what it could not put back. A script can no longer cut the plugin off from its own window, and a foreign program on port 8765 is named instead of asking you to reopen the plugin. To update, run `npx mokido@latest --update`, restart your AI client and reopen the plugin.
 
 - **Undo puts back everything the macros change.** `figma_rollback` and the Undo button answered `restored` while part of the edit stayed: a hugging frame or an auto-width text came back with a fixed size, `bridge.setProps` and `bridge.setText` inside an instance were not undone at all, `bridge.moveInto` left the layers in the new container, a text with several styles came back in one. Now the parent and order, sizing modes, component properties and text styles return too, and only what differs is written. What cannot be put back is named in `incomplete` instead of passing for restored.
 - **Undo sees plain edits.** A script that changed layers with `node.x = ...`, `node.fills = ...`, `node.resize(...)` or `box.appendChild(node)` left nothing in the journal unless it called `bridge.snapshot` first, and `figma_rollback` with `"last"` then took back the write before it. Now each layer is remembered right before its first edit, up to 2000 per call; past that the reply counts `not_tracked`. A layer moved into a new frame goes back to its old parent, so the new frame can be removed too. Still invisible: `node[key] = ...`, `Object.assign(node, ...)` and deletions.

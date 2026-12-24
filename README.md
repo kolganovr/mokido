@@ -321,6 +321,8 @@ Every default is overridable per call, and per install through env: `FIGMA_MCP_S
 
 ## What's new
 
+**4.6.1:** undo restores plain edits of existing layers, their place, sizing, component properties and text styles; a script can no longer disconnect the plugin; a foreign program on port 8765 is named.
+
 **4.6.0:** Moki has 15 moods and says "Done!" when the work is finished; Undo and Pause stay at hand, undo covers copies and instances, the canvas moves only to what the agent changed; the installer supports VS Code and Copilot CLI, Codex and Gemini CLI, adds `--uninstall`, and works when npm starts it through a symlink; `figma_html` keeps margins, font weights and pills closer to the browser; long `figma_inspect` replies come in pages.
 
 **4.5.0:** `figma_html` turns an HTML page (inline or a local file) into editable Figma layers in one call — Auto Layout, CSS grids, browser line breaks, SVG & images, breakpoints (`widths`), `var(--token)` bound to Figma variables, matching text styles, and `data-component` instances; client configs now register the server as `mokido` instead of `figma` (no clash with Figma's own MCP); `figma_job_status` returns `status: "stalled"` on frozen jobs to stop polling loops; late results arrive as `late_result` instead of being lost; process journal `mokido-server.log` and git build labels between releases. History: [CHANGELOG.md](CHANGELOG.md).

@@ -6,12 +6,12 @@
     "url": "https://github.com/kolganovr/mokido",
     "source": "github"
   },
-  "version": "4.6.0",
+  "version": "4.6.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mokido",
-      "version": "4.6.0",
+      "version": "4.6.1",
       "transport": {
         "type": "stdio"
       }

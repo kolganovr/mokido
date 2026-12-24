@@ -1,6 +1,6 @@
 {
   "name": "mokido",
-  "version": "4.6.0",
+  "version": "4.6.1",
   "description": "Figma MCP server with write access: AI agents design on the live canvas, see a screenshot of what they drew, and undo mistakes. Works on the Figma free plan, zero dependencies.",
   "mcpName": "io.github.kolganovr/mokido",
   "bin": {
