@@ -57,6 +57,29 @@ const CASES = {
     s.add("RECTANGLE", { name: "B", x: 20, y: 60 }, f);
     return `const f = ${get(f)}; f.layoutMode = "HORIZONTAL"`;
   },
+  "a layer edited before its frame gets Auto Layout": (s) => {
+    const f = s.add("FRAME", { name: "Free", width: 400 });
+    const a = s.add("RECTANGLE", { name: "A", x: 200, y: 30, opacity: 1 }, f);
+    return `const a = ${get(a)}; a.opacity = 0.5; a.parent.layoutMode = "HORIZONTAL"`;
+  },
+  "bridge.setPosition": (s) => {
+    const a = s.add("FRAME", { name: "A", x: 10, y: 20 });
+    return `bridge.setPosition(${get(a)}, 200, 300)`;
+  },
+  "resizeWithoutConstraints leaves the layers inside alone": (s) => {
+    const f = s.add("FRAME", { name: "Free", width: 400, height: 300 });
+    s.add("RECTANGLE", { name: "Pinned right", x: 300, y: 10, constraints: { horizontal: "MAX", vertical: "MIN" } }, f);
+    return `const f = ${get(f)}; f.x = 5; f.resizeWithoutConstraints(800, 600)`;
+  },
+  "a text style with a font nobody loaded": (s) => {
+    const t = s.add("TEXT", { name: "Title", characters: "Hello", width: 40 });
+    const need = () => { if (!s.stub.state.fontLoads.includes(font.family + "/" + font.style)) throw new Error("unloaded font " + font.family); };
+    let font = { family: "Inter", style: "Regular" }, size = 14;
+    Object.defineProperty(t, "fontName", { enumerable: true, configurable: true, get: () => font, set(v) { need(); font = v; } });
+    Object.defineProperty(t, "fontSize", { enumerable: true, configurable: true, get: () => size, set(v) { need(); size = v; } });
+    s.stub.setMethod(t, "setTextStyleIdAsync", async () => { font = { family: "Montserrat", style: "Bold" }; size = 32; });
+    return `await ${get(t)}.setTextStyleIdAsync("S:1")`;
+  },
   "appendChild of an old layer": (s) => {
     const from = s.add("FRAME", { name: "From" });
     const [a] = ["A", "B", "C"].map((name, i) => s.add("RECTANGLE", { name, x: i * 20 }, from));
@@ -141,6 +164,23 @@ const CASES = {
     const undone = await s.undo();
     check("...undone, and the reply lists at most 100 of them", f.children.every((c) => c.x === 0) && undone.success && undone.result.restored.length === 100 && undone.result.restored_total === 300, JSON.stringify(undone).slice(0, 200));
   }
+  { // The agent has to learn that a failed script left edits behind, and how to undo them.
+    const s = await session();
+    const a = s.add("FRAME", { name: "A", x: 10 });
+    const res = await s.run(`const n = ${get(a)}; n.x = 99; throw new Error("halfway")`);
+    check("a script that failed after plain edits: the reply has the checkpoint id", !res.success && !!res.checkpointId, JSON.stringify(res).slice(0, 300));
+    const { errorDetails } = require("../figma/lib/jobs.js");
+    check("...and the server passes it on", !!errorDetails(res).checkpoint_id, JSON.stringify(errorDetails(res)));
+    const clean = await s.run('throw new Error("nothing done")');
+    check("...but not when nothing was changed", !clean.success && !clean.checkpointId, JSON.stringify(clean).slice(0, 300));
+  }
+  { // A layer the script made and then edited is removed, not missing.
+    const s = await session();
+    const a = s.add("FRAME", { name: "A", x: 10 });
+    await s.run(`const box = figma.createSection(); bridge.moveInto([${get(a)}], box); bridge.fitSection(box)`);
+    const undone = await s.undo();
+    check("a section made and fitted by one script: removed, nothing missing", undone.success && undone.result.removed.length === 1 && undone.result.missing.length === 0, JSON.stringify(undone).slice(0, 300));
+  }
   { // Too much to remember is said, never silently dropped.
     const s = await session();
     const f = s.add("FRAME", { name: "List" });
@@ -152,8 +192,12 @@ const CASES = {
   { // Plain objects, styles and reads are not layers.
     const s = await session();
     const a = s.add("FRAME", { name: "A", x: 10 });
-    const res = await s.run(`const p = { id: "1", type: "x" }; p.x = 1; p.name = "q"; const o = Object.create(null); o.x = 2; return p.x + o.x + ${get(a)}.x`);
-    check("plain objects work and journal nothing", res.success && res.result === 13 && !res.checkpointId, JSON.stringify(res).slice(0, 200));
+    const res = await s.run(`const p = { id: "1", type: "x" }; p.x = 1; p.name = "q"; return p.x + ${get(a)}.x`);
+    check("plain objects work and journal nothing", res.success && res.result === 11 && !res.checkpointId, JSON.stringify(res).slice(0, 200));
+    const bare = await s.run("const o = Object.create(null); o.x = 2; return o.x");
+    check("an object without a prototype works too", bare.success && bare.result === 2 && !bare.checkpointId, JSON.stringify(bare).slice(0, 200));
+    const asked = await s.run(`const n = ${get(a)}; return typeof n.resize === "function" && !!n.setProperties === false`);
+    check("asking whether a method exists is a read", asked.success && !asked.checkpointId, JSON.stringify(asked).slice(0, 200));
     const bad = await s.run(`const n = null;\n  n.x = 1`);
     check("an assignment to null: a clear error on the right line", !bad.success && bad.code === "UNDEFINED_VALUE" && bad.line === 2 && !/Symbol|\$_/.test(bad.error), bad.error);
     const col = await s.run(`const n = ${get(a)}; n.x = 1; n.y = 2; n.oops.z()`);

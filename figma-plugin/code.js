@@ -261,7 +261,7 @@ function beginCheckpoint(label) {
       while (total > SNAPSHOTS_MAX && CHECKPOINTS.length > 1 && CHECKPOINTS[0] !== cp) total -= CHECKPOINTS.shift().modified.length;
       // `modified` is what the reply lists: layers snapshotted on purpose, not every edited one.
       const modified = cp.modified.filter(m => !m.auto).map(m => m.id);
-      return { checkpoint_id: cp.id, created: cp.created.slice(), modified, overlays: (cp.overlays || []).slice() };
+      return { checkpoint_id: cp.id, created: cp.created.slice(), modified, edited: cp.modified.length, overlays: (cp.overlays || []).slice() };
     }
   };
 }
@@ -431,8 +431,8 @@ function trackEdit(node, opts) {
   if (!cp || node === null || typeof node !== "object") return;
   try {
     if (!isNodeLike(node) || !("parent" in node) || node.type === "DOCUMENT") return;
-    const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers
-    const want = opts.place ? 2 : opts.layers ? 3 : 1;
+    const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers, 4 resized without constraints
+    const want = opts.place ? 2 : opts.layers ? 3 : opts.fit ? 4 : 1;
     const had = seen.get(node.id) || 0;
     if (had === want || (had && want === 1)) return;
     seen.set(node.id, want);
@@ -444,7 +444,7 @@ function trackEdit(node, opts) {
     }
     const t0 = Date.now();
     const count = cp.modified.length;
-    trackModification(node, opts.place ? { place: true, auto: true } : { auto: true });
+    trackModification(node, { place: opts.place, fit: opts.fit, auto: true });
     if (cp.modified.length > count) cp.edits = (cp.edits || 0) + 1;
     cp.editMs = (cp.editMs || 0) + Date.now() - t0;
     if (opts.layers && node.type !== "INSTANCE" && Array.isArray(node.children)) node.children.forEach(ch => trackEdit(ch, {}));
@@ -531,13 +531,24 @@ function restoreNodeProps(node, snap) {
   }));
 }
 
-// Writing to a text needs its font, and the old one may never have been loaded in this session.
+// Writing to a text needs the font it has now, and going back needs the old one: neither may have
+// been loaded in this session (a text style brings its font along unloaded).
 async function loadCheckpointFonts(id) {
   const cp = id === "last" ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack) : CHECKPOINTS.find(c => c.id === id);
   if (!cp) return;
   const fonts = new Map();
   const add = (f) => { if (f && f.family && f.style) fonts.set(f.family + "|" + f.style, f); };
-  cp.modified.forEach(snap => { add(snap.fontName); (snap.textStyles || []).forEach(seg => add(seg.fontName)); });
+  cp.modified.forEach(snap => {
+    if (!snap.fontName && !snap.textStyles) return;
+    add(snap.fontName);
+    (snap.textStyles || []).forEach(seg => add(seg.fontName));
+    try {
+      const node = figma.getNodeById(snap.id);
+      if (!node || node.type !== "TEXT") return;
+      if (node.fontName !== figma.mixed) add(node.fontName);
+      else node.getRangeAllFontNames(0, node.characters.length).forEach(add);
+    } catch (e) {}
+  });
   await Promise.all([...fonts.values()].slice(0, 20).map(f => loadFontOnce(f).catch(() => {})));
 }
 
@@ -607,10 +618,20 @@ function rollbackCheckpoint(id) {
     } catch (e) {}
     try { if (snap.componentProperties) restoreInstanceValues(node, snap.componentProperties); } catch (e) {}
   }
+  // Parents first: while a frame still has the Auto Layout it got, x / y of its layers are ignored,
+  // and giving a frame its size back can move the layers inside.
+  const depth = (node) => { let d = 0; for (let p = node.parent; p; p = p.parent) d++; return d; };
+  const gone = new Set(removed);
+  const order = [];
   for (const snap of cp.modified) {
     const node = figma.getNodeById(snap.id);
-    if (node) { restoreNodeProps(node, snap); restored.push(snap.id); }
-    else missing.push(snap.id);
+    if (node) { order.push({ snap, depth: depth(node) }); restored.push(snap.id); }
+    else if (!gone.has(snap.id)) missing.push(snap.id);
+  }
+  order.sort((a, b) => a.depth - b.depth);
+  for (const { snap } of order) {
+    const node = figma.getNodeById(snap.id);
+    if (node) restoreNodeProps(node, snap);
   }
   // Checked after everything is back: restoring one node can move or resize another.
   for (const snap of cp.modified) {
@@ -714,17 +735,20 @@ function createTrackingFigma() {
 // Edits of a layer that is already there leave no trace either, so the same pass covers them:
 //     node.x = 5               ->  node[$_p].x = 5             (also +=, ++, node.resize(, node.setProperties( ...)
 //     frame.layoutMode = ...   ->  frame[$_l].layoutMode = ... (its layers are remembered too)
+//     frame.resizeWithoutConstraints(...)  ->  frame[$_w].resizeWithoutConstraints(...)  (undone the same way)
 //     box.appendChild(node)    ->  box[$_a       ](node)       (insertChild: $_b)
 // [$_p] is a getter on Object.prototype: it snapshots the node, once per checkpoint, and returns the
 // same object. It adds characters, so compileTracked remembers where, for the columns in errors.
 // Known gaps: Object.assign(node, ...), node[key] = ..., [a.x, b.x] = ..., ++node.x.
 // ==========================================================================
-const CREATION_PARAMS = ["$_c", "$_i", "$_a", "$_b", "$_p", "$_l"];
+const CREATION_PARAMS = ["$_c", "$_i", "$_a", "$_b", "$_p", "$_l", "$_w"];
 const CREATION_KEYS = {
   clone: Symbol("clone"), createInstance: Symbol("createInstance"),
   appendChild: Symbol("appendChild"), insertChild: Symbol("insertChild")
 };
-const EDIT_KEYS = { one: Symbol("edit"), layout: Symbol("edit") };
+const EDIT_KEYS = { one: Symbol("edit"), layout: Symbol("edit"), fit: Symbol("edit") };
+const EDIT_MARK = { one: "[$_p]", layout: "[$_l]", fit: "[$_w]" };
+const CALLED = /(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*(?:\?\.\s*)?\(/y; // `typeof node.resize` is a read
 const CREATION_CALL = {
   clone: { plain: "$_c ]", optional: "[$_c]" },
   createInstance: { plain: "$_i          ]", optional: "[$_i         ]" },
@@ -770,7 +794,7 @@ function installCreationKeys() {
         enumerable: false, configurable: true,
         get() {
           "use strict";
-          trackEdit(this, { layers: kind === "layout" });
+          trackEdit(this, { layers: kind === "layout", fit: kind === "fit" });
           return this;
         }
       });
@@ -791,7 +815,7 @@ const CREATION_NUMBER = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]
 
 // Finds the calls in `code`. Returns [{ at, name, optional, dot }] (at = the method name, dot = the
 // "." before it), or null when the source cannot be read with certainty. `edits`, when given, gets
-// the places to put the getter: [{ at, layout, optional }].
+// the places to put the getter: [{ at, kind, optional }].
 function findCreationCalls(code, edits) {
   const hits = [];
   const open = [];          // brackets: "{", "[", "${", "(" or "(re" (a "/" after its ")" starts a regex)
@@ -849,8 +873,9 @@ function findCreationCalls(code, edits) {
         const optional = p2.v === "?.";
         let edit = false;
         if (EDITED_PROPS.has(v)) { ASSIGNS.lastIndex = i; edit = !optional && ASSIGNS.test(code); }
-        else edit = EDITING_CALL.test(v);
-        if (edit) edits.push({ at: optional ? p2.at + 2 : p2.at, layout: v === "layoutMode", optional });
+        else if (EDITING_CALL.test(v)) { CALLED.lastIndex = i; edit = CALLED.test(code); }
+        const kind = v === "layoutMode" ? "layout" : v === "resizeWithoutConstraints" ? "fit" : "one";
+        if (edit) edits.push({ at: optional ? p2.at + 2 : p2.at, kind, optional });
       }
       continue;
     }
@@ -948,7 +973,7 @@ function findCreationCalls(code, edits) {
 function untrackCreationCalls(text) {
   if (typeof text !== "string" || text.indexOf("$_") === -1) return text;
   return text
-    .replace(/\?\.\[\$_[pl]\]\./g, "?.").replace(/\[\$_[pl]\]/g, "")
+    .replace(/\?\.\[\$_[plw]\]\./g, "?.").replace(/\[\$_[plw]\]/g, "")
     .replace(/\[\$_a {6}\]/g, "appendChild").replace(/\[\$_b {6}\]/g, "insertChild")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_a {7}\]/g, ".$1appendChild")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_b {7}\]/g, ".$1insertChild")
@@ -974,7 +999,7 @@ function trackCreationCalls(code, shifts) {
   let out = "", from = 0;
   for (const h of hits) {
     if (!h.name) {
-      const add = (h.layout ? "[$_l]" : "[$_p]") + (h.optional ? "." : "");
+      const add = EDIT_MARK[h.kind] + (h.optional ? "." : "");
       out += code.slice(from, h.at) + add;
       from = h.at;
       if (shifts) shifts.push({ at: h.at, by: add.length });
@@ -1003,7 +1028,7 @@ function compileTracked(Ctor, params, code) {
   if (COLUMN_SHIFTS.size > 5) COLUMN_SHIFTS.delete(COLUMN_SHIFTS.keys().next().value);
   return function (...args) {
     return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, CREATION_KEYS.appendChild, CREATION_KEYS.insertChild,
-      EDIT_KEYS.one, EDIT_KEYS.layout, ...args);
+      EDIT_KEYS.one, EDIT_KEYS.layout, EDIT_KEYS.fit, ...args);
   };
 }
 
@@ -2552,6 +2577,7 @@ function installBridgeMacros(api, ctx) {
   // Auto Layout is worse: there the assignment is ignored without an error.
   api.setPosition = function (node, x, y) {
     assertMovable(node, x, y);
+    trackModification(node);
     node.x = x; node.y = y;
     return node;
   };
@@ -6241,7 +6267,8 @@ async function onExecute(msg) {
     const onCanvas = (nid) => { try { const n = figma.getNodeById(nid); return !!n && !n.removed; } catch (e) { return false; } };
     const created = left.created.filter(onCanvas);
     const modified = left.modified.filter(onCanvas);
-    if (created.length || modified.length) {
+    // Plain edits (node.x = ...) are in the checkpoint but not in `modified`: the id alone says so.
+    if (created.length || modified.length || (left.checkpoint_id && left.edited > left.modified.length)) {
       failure.created = created;
       failure.modified = modified;
       failure.checkpointId = left.checkpoint_id;

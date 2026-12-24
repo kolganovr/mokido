@@ -199,7 +199,7 @@ function errorDetails(src) {
     if (total > loc[key].length) loc[key + "_count"] = total;
   }
   const checkpoint = src.checkpointId || src.checkpoint_id;
-  if (checkpoint && (loc.created || loc.modified)) loc.checkpoint_id = String(checkpoint);
+  if (checkpoint) loc.checkpoint_id = String(checkpoint);
   return loc;
 }
 

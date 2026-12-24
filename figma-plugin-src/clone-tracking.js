@@ -20,17 +20,20 @@
 // Edits of a layer that is already there leave no trace either, so the same pass covers them:
 //     node.x = 5               ->  node[$_p].x = 5             (also +=, ++, node.resize(, node.setProperties( ...)
 //     frame.layoutMode = ...   ->  frame[$_l].layoutMode = ... (its layers are remembered too)
+//     frame.resizeWithoutConstraints(...)  ->  frame[$_w].resizeWithoutConstraints(...)  (undone the same way)
 //     box.appendChild(node)    ->  box[$_a       ](node)       (insertChild: $_b)
 // [$_p] is a getter on Object.prototype: it snapshots the node, once per checkpoint, and returns the
 // same object. It adds characters, so compileTracked remembers where, for the columns in errors.
 // Known gaps: Object.assign(node, ...), node[key] = ..., [a.x, b.x] = ..., ++node.x.
 // ==========================================================================
-const CREATION_PARAMS = ["$_c", "$_i", "$_a", "$_b", "$_p", "$_l"];
+const CREATION_PARAMS = ["$_c", "$_i", "$_a", "$_b", "$_p", "$_l", "$_w"];
 const CREATION_KEYS = {
   clone: Symbol("clone"), createInstance: Symbol("createInstance"),
   appendChild: Symbol("appendChild"), insertChild: Symbol("insertChild")
 };
-const EDIT_KEYS = { one: Symbol("edit"), layout: Symbol("edit") };
+const EDIT_KEYS = { one: Symbol("edit"), layout: Symbol("edit"), fit: Symbol("edit") };
+const EDIT_MARK = { one: "[$_p]", layout: "[$_l]", fit: "[$_w]" };
+const CALLED = /(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*(?:\?\.\s*)?\(/y; // `typeof node.resize` is a read
 const CREATION_CALL = {
   clone: { plain: "$_c ]", optional: "[$_c]" },
   createInstance: { plain: "$_i          ]", optional: "[$_i         ]" },
@@ -76,7 +79,7 @@ function installCreationKeys() {
         enumerable: false, configurable: true,
         get() {
           "use strict";
-          trackEdit(this, { layers: kind === "layout" });
+          trackEdit(this, { layers: kind === "layout", fit: kind === "fit" });
           return this;
         }
       });
@@ -97,7 +100,7 @@ const CREATION_NUMBER = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]
 
 // Finds the calls in `code`. Returns [{ at, name, optional, dot }] (at = the method name, dot = the
 // "." before it), or null when the source cannot be read with certainty. `edits`, when given, gets
-// the places to put the getter: [{ at, layout, optional }].
+// the places to put the getter: [{ at, kind, optional }].
 function findCreationCalls(code, edits) {
   const hits = [];
   const open = [];          // brackets: "{", "[", "${", "(" or "(re" (a "/" after its ")" starts a regex)
@@ -155,8 +158,9 @@ function findCreationCalls(code, edits) {
         const optional = p2.v === "?.";
         let edit = false;
         if (EDITED_PROPS.has(v)) { ASSIGNS.lastIndex = i; edit = !optional && ASSIGNS.test(code); }
-        else edit = EDITING_CALL.test(v);
-        if (edit) edits.push({ at: optional ? p2.at + 2 : p2.at, layout: v === "layoutMode", optional });
+        else if (EDITING_CALL.test(v)) { CALLED.lastIndex = i; edit = CALLED.test(code); }
+        const kind = v === "layoutMode" ? "layout" : v === "resizeWithoutConstraints" ? "fit" : "one";
+        if (edit) edits.push({ at: optional ? p2.at + 2 : p2.at, kind, optional });
       }
       continue;
     }
@@ -254,7 +258,7 @@ function findCreationCalls(code, edits) {
 function untrackCreationCalls(text) {
   if (typeof text !== "string" || text.indexOf("$_") === -1) return text;
   return text
-    .replace(/\?\.\[\$_[pl]\]\./g, "?.").replace(/\[\$_[pl]\]/g, "")
+    .replace(/\?\.\[\$_[plw]\]\./g, "?.").replace(/\[\$_[plw]\]/g, "")
     .replace(/\[\$_a {6}\]/g, "appendChild").replace(/\[\$_b {6}\]/g, "insertChild")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_a {7}\]/g, ".$1appendChild")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_b {7}\]/g, ".$1insertChild")
@@ -280,7 +284,7 @@ function trackCreationCalls(code, shifts) {
   let out = "", from = 0;
   for (const h of hits) {
     if (!h.name) {
-      const add = (h.layout ? "[$_l]" : "[$_p]") + (h.optional ? "." : "");
+      const add = EDIT_MARK[h.kind] + (h.optional ? "." : "");
       out += code.slice(from, h.at) + add;
       from = h.at;
       if (shifts) shifts.push({ at: h.at, by: add.length });
@@ -309,7 +313,7 @@ function compileTracked(Ctor, params, code) {
   if (COLUMN_SHIFTS.size > 5) COLUMN_SHIFTS.delete(COLUMN_SHIFTS.keys().next().value);
   return function (...args) {
     return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, CREATION_KEYS.appendChild, CREATION_KEYS.insertChild,
-      EDIT_KEYS.one, EDIT_KEYS.layout, ...args);
+      EDIT_KEYS.one, EDIT_KEYS.layout, EDIT_KEYS.fit, ...args);
   };
 }
 

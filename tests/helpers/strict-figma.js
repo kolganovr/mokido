@@ -62,6 +62,18 @@ function strict(stub, node) {
     stub.setMethod(node, "appendChild", (c) => put(c, node.children.length - (c.parent === node ? 1 : 0)));
     stub.setMethod(node, "insertChild", (i, c) => put(c, i));
   }
+  if ("layoutMode" in node && node.children) {
+    let mode = node.layoutMode;
+    Object.defineProperty(node, "layoutMode", {
+      enumerable: true, configurable: true, get: () => mode,
+      set(v) {
+        mode = v;
+        if (v !== "HORIZONTAL") return; // switched off: the children stay where Auto Layout put them
+        let x = 0;
+        for (const kid of node.children.filter((k) => k[layOut] && inFlow(k))) { kid[layOut].x(x); kid[layOut].y(0); x += kid.width; }
+      }
+    });
+  }
   if (node.type === "TEXT") {
     let chars = node.characters;
     Object.defineProperty(node, "characters", {

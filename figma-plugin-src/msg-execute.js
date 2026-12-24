@@ -236,7 +236,8 @@ async function onExecute(msg) {
     const onCanvas = (nid) => { try { const n = figma.getNodeById(nid); return !!n && !n.removed; } catch (e) { return false; } };
     const created = left.created.filter(onCanvas);
     const modified = left.modified.filter(onCanvas);
-    if (created.length || modified.length) {
+    // Plain edits (node.x = ...) are in the checkpoint but not in `modified`: the id alone says so.
+    if (created.length || modified.length || (left.checkpoint_id && left.edited > left.modified.length)) {
       failure.created = created;
       failure.modified = modified;
       failure.checkpointId = left.checkpoint_id;

@@ -31,6 +31,7 @@ function installBridgeMacros(api, ctx) {
   // Auto Layout is worse: there the assignment is ignored without an error.
   api.setPosition = function (node, x, y) {
     assertMovable(node, x, y);
+    trackModification(node);
     node.x = x; node.y = y;
     return node;
   };

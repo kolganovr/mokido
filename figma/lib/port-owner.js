@@ -43,6 +43,7 @@ async function probePort(port, token, timeoutMs = 2000) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/status`, {
         headers: token ? { "X-Bridge-Token": token } : {},
+        redirect: "manual", // following it would carry the token to another host
         signal: AbortSignal.timeout(timeoutMs)
       });
       const text = await res.text();

@@ -98,6 +98,29 @@ async function silent() {
   server.close();
 }
 
+async function moved() { // a redirect is an answer too: never followed, the bridge token stays here
+  const port = testPort(18853);
+  let hit = 0;
+  const target = http.createServer((req, res) => { hit++; res.end("x"); });
+  await listen(target, testPort(18854));
+  const server = http.createServer((req, res) => { res.writeHead(302, { Location: "http://127.0.0.1:" + target.address().port + "/login" }); res.end(); });
+  await listen(server, port);
+  const who = await require("../figma/lib/port-owner.js").probePort(port, "secret");
+  check("a program that redirects is a stranger", who === "stranger", who);
+  check("...and the redirect is not followed", hit === 0, hit);
+  server.close(); target.close();
+}
+
+async function dualStack() {
+  if (process.platform !== "win32") return; // lsof lists both families in one go
+  const port = testPort(18855);
+  const server = http.createServer((req, res) => res.end("x"));
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "::", resolve); });
+  const owner = await require("../figma/lib/port-owner.js").portOwner(port);
+  check("a program that listens on [::] is named", !!owner && owner.pid === process.pid, owner);
+  server.close();
+}
+
 function netstat() {
   let parse;
   try { parse = require("../figma/lib/port-owner.js").parseNetstat; } catch (e) { return check("port-owner.js exists", false); }
@@ -114,7 +137,7 @@ function netstat() {
 
 (async () => {
   netstat();
-  const results = await Promise.allSettled([answering(), html(), silent()]);
+  const results = await Promise.allSettled([answering(), html(), silent(), moved(), dualStack()]);
   for (const r of results) if (r.status === "rejected") check("no crash", false, String(r.reason && r.reason.stack));
   console.log(failures === 0 ? "\nALL PASS" : "\n" + failures + " FAILURES");
   process.exit(failures === 0 ? 0 : 1);

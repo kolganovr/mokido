@@ -41,7 +41,7 @@ function beginCheckpoint(label) {
       while (total > SNAPSHOTS_MAX && CHECKPOINTS.length > 1 && CHECKPOINTS[0] !== cp) total -= CHECKPOINTS.shift().modified.length;
       // `modified` is what the reply lists: layers snapshotted on purpose, not every edited one.
       const modified = cp.modified.filter(m => !m.auto).map(m => m.id);
-      return { checkpoint_id: cp.id, created: cp.created.slice(), modified, overlays: (cp.overlays || []).slice() };
+      return { checkpoint_id: cp.id, created: cp.created.slice(), modified, edited: cp.modified.length, overlays: (cp.overlays || []).slice() };
     }
   };
 }
@@ -211,8 +211,8 @@ function trackEdit(node, opts) {
   if (!cp || node === null || typeof node !== "object") return;
   try {
     if (!isNodeLike(node) || !("parent" in node) || node.type === "DOCUMENT") return;
-    const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers
-    const want = opts.place ? 2 : opts.layers ? 3 : 1;
+    const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers, 4 resized without constraints
+    const want = opts.place ? 2 : opts.layers ? 3 : opts.fit ? 4 : 1;
     const had = seen.get(node.id) || 0;
     if (had === want || (had && want === 1)) return;
     seen.set(node.id, want);
@@ -224,7 +224,7 @@ function trackEdit(node, opts) {
     }
     const t0 = Date.now();
     const count = cp.modified.length;
-    trackModification(node, opts.place ? { place: true, auto: true } : { auto: true });
+    trackModification(node, { place: opts.place, fit: opts.fit, auto: true });
     if (cp.modified.length > count) cp.edits = (cp.edits || 0) + 1;
     cp.editMs = (cp.editMs || 0) + Date.now() - t0;
     if (opts.layers && node.type !== "INSTANCE" && Array.isArray(node.children)) node.children.forEach(ch => trackEdit(ch, {}));
@@ -311,13 +311,24 @@ function restoreNodeProps(node, snap) {
   }));
 }
 
-// Writing to a text needs its font, and the old one may never have been loaded in this session.
+// Writing to a text needs the font it has now, and going back needs the old one: neither may have
+// been loaded in this session (a text style brings its font along unloaded).
 async function loadCheckpointFonts(id) {
   const cp = id === "last" ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack) : CHECKPOINTS.find(c => c.id === id);
   if (!cp) return;
   const fonts = new Map();
   const add = (f) => { if (f && f.family && f.style) fonts.set(f.family + "|" + f.style, f); };
-  cp.modified.forEach(snap => { add(snap.fontName); (snap.textStyles || []).forEach(seg => add(seg.fontName)); });
+  cp.modified.forEach(snap => {
+    if (!snap.fontName && !snap.textStyles) return;
+    add(snap.fontName);
+    (snap.textStyles || []).forEach(seg => add(seg.fontName));
+    try {
+      const node = figma.getNodeById(snap.id);
+      if (!node || node.type !== "TEXT") return;
+      if (node.fontName !== figma.mixed) add(node.fontName);
+      else node.getRangeAllFontNames(0, node.characters.length).forEach(add);
+    } catch (e) {}
+  });
   await Promise.all([...fonts.values()].slice(0, 20).map(f => loadFontOnce(f).catch(() => {})));
 }
 
@@ -387,10 +398,20 @@ function rollbackCheckpoint(id) {
     } catch (e) {}
     try { if (snap.componentProperties) restoreInstanceValues(node, snap.componentProperties); } catch (e) {}
   }
+  // Parents first: while a frame still has the Auto Layout it got, x / y of its layers are ignored,
+  // and giving a frame its size back can move the layers inside.
+  const depth = (node) => { let d = 0; for (let p = node.parent; p; p = p.parent) d++; return d; };
+  const gone = new Set(removed);
+  const order = [];
   for (const snap of cp.modified) {
     const node = figma.getNodeById(snap.id);
-    if (node) { restoreNodeProps(node, snap); restored.push(snap.id); }
-    else missing.push(snap.id);
+    if (node) { order.push({ snap, depth: depth(node) }); restored.push(snap.id); }
+    else if (!gone.has(snap.id)) missing.push(snap.id);
+  }
+  order.sort((a, b) => a.depth - b.depth);
+  for (const { snap } of order) {
+    const node = figma.getNodeById(snap.id);
+    if (node) restoreNodeProps(node, snap);
   }
   // Checked after everything is back: restoring one node can move or resize another.
   for (const snap of cp.modified) {
