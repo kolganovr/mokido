@@ -100,6 +100,7 @@ check("stalled warns that reopening clears undo", ["en", "ru"].every(lang => /cl
 check("stalled while paused still offers Resume", acts(vm(model({ paused: true, active: active(cmd(130000)) }))) === "resume,copyDetails");
 check("never more than two text buttons", [model(), model({ paused: true }), model(failed), model({ active: active(cmd(1000)) }), model({ active: active(cmd(130000)) }), model({ paused: true, active: active(cmd(130000)) })]
   .every(m => vm(m, { undoLeft: 3 }).buttons.length <= 2));
+check("trace: the server's own re-read does not replace the write, by the name the server sends", MK.isFollowUp((/description: "(.* write\))"/.exec(fs.readFileSync(path.join(__dirname, "..", "figma", "lib", "post-write.js"), "utf8")) || [])[1]) && !MK.isFollowUp("Create card") && html.includes("if (!MK.isFollowUp(desc)) model.lastDone"));
 check("trace after undo", vm(model({ lastDone: { desc: "Create card", ok: true, undone: true, at: NOW } })).footer === "Undone: Create card · just now");
 const fail = vm(model({ lastResult: { success: false, description: "Create pricing card", error: "Cannot read properties of null", code: "EXECUTION_ERROR" }, failDismissed: false }));
 check("last_failed: description: error + code", fail.body === "Create pricing card: Cannot read properties of null" && fail.code === "EXECUTION_ERROR");

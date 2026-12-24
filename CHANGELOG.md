@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 4.6.0 -- Moki comes alive, safer undo, installer for more clients
+
+**In short.** Moki, the mascot in the plugin window, now has 15 moods and shows at a glance whether the agent is working, waiting, stuck or done. Undo and Pause stay at hand after the work, undo covers copies and instances too and no longer takes older layers with it, and the canvas moves only to what the agent changed. The installer adds VS Code and Copilot CLI, Codex and Gemini CLI, gets `--uninstall` and `--help`, and no longer silently does nothing when `npx mokido` is started through a symlink, as npm does on macOS and Linux. `figma_html` keeps margins, font weights and pills closer to the browser. To update, run `npx mokido@latest --update`, restart your AI client and reopen the plugin.
+
 
 - **Moki is alive: 15 moods instead of one picture.** The mascot now shows what is going on without reading the text: it looks around while connecting, sleeps when the server is off, tosses shapes while the agent works, balances one shape per queued command, sweats on a long task, takes a photo for a screenshot, braces while stopping, rests on pause, gets puzzled when a task looks stuck, cries next to a red "!" after a failure, peeks at a page when the agent works in another file. The droplet beside it turns into the sign of the state. Every mood flows into any other one (springs, no cuts); in calm Moki yawns, hums, plays with the droplet, follows the pointer and likes to be petted. The system "reduce motion" setting turns the motion off and keeps the poses.
 - **"Done!" after the work.** When the agent has changed the file and stays quiet for 2.5 s, the window says what was finished for about 3 s. Not after reads or a failed action. Short gaps between quick commands no longer flip the title back to "Connected".

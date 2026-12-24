@@ -627,7 +627,7 @@
             token_mismatch: 'Не подключиться: токен не совпадает', offline: 'Сервер Mokido не запущен', connecting: 'Подключаюсь...',
             paused: 'Пауза', stopping: 'Останавливаю...', stalled: 'Похоже, завис', long_job: 'Всё ещё работаю (долгая задача)', queued: 'Работаю · ещё {k} в очереди',
             capturing: 'Делаю снимок', working: 'Работаю', other_target: 'Агент работает в другом файле',
-            last_failed: 'Последнее действие не удалось', ready: 'Агент подключён', done: 'Готово!'
+            last_failed: 'Не получилось', ready: 'Агент подключён', done: 'Готово!'
           },
           body: {
             token_mismatch: 'Закройте и снова откройте плагин, чтобы он взял новый токен. Не помогло? Запустите npx mokido --doctor.',
@@ -885,8 +885,11 @@
       // Returns { send: [oldest first], queue: [] }.
       function unsentTake(queue) { return { send: (queue || []).slice(), queue: [] }; }
 
+      // The server re-reads what a write changed; the trace line keeps naming the write itself.
+      function isFollowUp(desc) { return desc === 'Inspect (after write)'; }
+
       return {
-        deriveState: deriveState, viewModel: viewModel, autoExpand: autoExpand, isWork: isWork,
+        isFollowUp: isFollowUp, deriveState: deriveState, viewModel: viewModel, autoExpand: autoExpand, isWork: isWork,
         workSession: workSession, undoState: undoState, PAUSABLE: PAUSABLE, WORK_QUIET_MS: WORK_QUIET_MS, DONE_MS: DONE_MS,
         backoff: backoff, hostPort: hostPort, validServerUrl: validServerUrl, versionMismatch: versionMismatch,
         ago: ago, fill: fill, texts: texts, DEFAULT_LIMITS: DEFAULT_LIMITS,
@@ -1826,7 +1829,7 @@ var Moki = (function () {
     // Bumped alongside SERVER_VERSION in figma/index.js — an installed plugin
     // reporting a different version than the connected server is how the
     // "Update needed" pill catches "server was updated, plugin wasn't reloaded".
-    const PLUGIN_VERSION = "4.5.0";
+    const PLUGIN_VERSION = "4.6.0";
     // Build label between releases ("4.5.0-dev.58+b4ffd0c"), baked in by install.mjs
     // from git describe (T-140). Empty = a release or a repo checkout. Keep this exact literal.
     const PLUGIN_BUILD = "";
@@ -2716,7 +2719,7 @@ var Moki = (function () {
         } else if (msg.success) {
           if (command && command.writes) ui.wrote = desc;
           model.failDismissed = true;
-          model.lastDone = { desc, ok: true, at: Date.now(), nodeId: msg.targetId || null };
+          if (!MK.isFollowUp(desc)) model.lastDone = { desc, ok: true, at: Date.now(), nodeId: msg.targetId || null };
         } else {
           ui.wrote = '';
           model.lastResult = { success: false, description: desc, error: msg.error || '', code: msg.code || '', id: msg.id };
