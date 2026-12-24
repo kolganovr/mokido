@@ -25,7 +25,7 @@ const LINES = [
   "",
   "Limits: no x/y inside an INSTANCE (use AutoLayout), bridge.componentize(node) instead of createComponentFromNode, await ensureFont(family, style) before text edits, colors 0..1.",
   "",
-  "Writes return ids, lint warnings, checkpoint_id (figma_rollback undoes creations and snapshotted edits, not deletions). Several files open: figma_list_targets, then target: \"<fileName>\"."
+  "Writes return ids, lint warnings, checkpoint_id (figma_rollback undoes creations and edits, not deletions). Several files open: figma_list_targets, then target: \"<fileName>\"."
 ];
 
 // What a client that writes big outputs to a file (Antigravity, unknown) reads.

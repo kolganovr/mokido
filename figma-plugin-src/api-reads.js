@@ -33,10 +33,10 @@ function installBridgeReads(api, ctx) {
       },
       checkpoints:
         "bridge.checkpoint(label) opens a rollback journal; every figma.create*(), node.clone() and " +
-        "createInstance() call made while it is open is recorded automatically. bridge.snapshot(node) records an existing " +
-        "node's common properties (x, y, size, fills, characters, opacity, visible) before you " +
-        "mutate it. cp.commit() closes it; bridge.rollback(id | \"last\") undoes creations and " +
-        "restores snapshotted properties. Deletions are never recoverable. The journal lives in " +
+        "createInstance() call made while it is open is recorded automatically, and so is an existing node before " +
+        "node.prop = value, node.resize(), setProperties(), appendChild(node) and the like. bridge.snapshot(node) is only " +
+        "needed before node[key] = value or Object.assign(node, ...). cp.commit() closes it; bridge.rollback(id | \"last\") undoes creations and " +
+        "restores the edited nodes. Deletions are never recoverable. The journal lives in " +
         "memory only — it is cleared when the plugin reloads.",
       cheapReads: {
         "bridge.summarize(idOrNode | ids, { depth: 2, maxChildren: 15, text: 40, view })":
@@ -96,10 +96,10 @@ function installBridgeReads(api, ctx) {
   //     id of anything returned by figma.create*() / createNodeFromSvg() /
   //     createComponentFromNode(). node.clone() and component.createInstance() are
   //     recorded too, see clone-tracking.js. Rollback removes them.
-  //   - MODIFIED nodes are only tracked when something explicitly calls
-  //     bridge.snapshot(node) before mutating it (the bridge's own tool handlers
-  //     — insert_component_instance, insert_svg, set_variables_mode — do this on
-  //     the nodes they touch). Rollback restores the snapshotted properties.
+  //   - MODIFIED nodes are snapshotted right before the script's first plain edit of
+  //     each (node.x = ..., node.resize(...), box.appendChild(node)), see trackEdit().
+  //     bridge.snapshot(node) does the same by hand, for the edits the rewrite cannot
+  //     see: node[key] = ..., Object.assign(node, ...). Rollback restores the properties.
   //   - REMOVED nodes are never recoverable and are not tracked; there is
   //     nothing to roll back to.
   // This covers "the agent generated junk and I want it gone" and "the agent
@@ -127,6 +127,6 @@ function installBridgeReads(api, ctx) {
   };
 
   api.snapshot = function (node) {
-    return trackModification(node);
+    return trackModification(node, { place: true });
   };
 }

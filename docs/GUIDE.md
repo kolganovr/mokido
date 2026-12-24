@@ -157,7 +157,10 @@ Failures coming back from the sandbox carry a `HINT:` line whenever the bridge r
 Every write call — `figma_execute_code`, `figma_insert_component_instance`, `figma_insert_svg` — opens a checkpoint automatically before running and returns its id as `checkpoint_id` in the response (alongside `created`/`modified` node-id lists and a `warnings` array from a cheap auto-lint pass over what changed).
 
 - **Created nodes** are tracked automatically: everything `figma.create*()` / `createNodeFromSvg` / `createComponentFromNode` returns while a checkpoint is open is recorded.
-- **Modified existing nodes** are only tracked when something explicitly snapshots them first via `bridge.snapshot(node)` before mutating — the bridge's own handlers do this on the nodes they touch; your own `figma_execute_code` calls can too.
+- **Modified existing nodes** are remembered right before a script's first edit of each: `node.x = ...`, `node.fills = ...`, `node.resize(...)`, `node.setProperties(...)`, `box.appendChild(node)`, inside `bridge.define` modules too. Call `bridge.snapshot(node)` yourself only before the edits this cannot see: `node[key] = ...`, `Object.assign(node, ...)`, `[a.x, b.x] = ...`. Nodes remembered this way are not listed in `modified`, so the reply stays short.
+- **What comes back** for a tracked node: its parent and place among the layers, position, size and sizing mode (HUG / FILL / FIXED, auto width of a text), main component and component properties, Auto Layout settings, text with its font and the styles inside it, fills, strokes, effects, opacity, visibility, corner radius, name, variables bound to single fields, reactions. Not covered: vector paths, hyperlinks and lists inside a text, exposed component property references.
+- **Limits:** 2000 edited nodes or 1.5 s of remembering per call. The rest stays as edited and is counted in `not_tracked`. `restored` lists the first 100 ids, `restored_total` is the full number.
+- **What does not is named:** `incomplete: [{ id, properties }]` in the reply, for example `["parent"]` when the old parent has been deleted since. No `incomplete` means every tracked property is back.
 - **Deleted nodes are never recoverable.** There is nothing to roll back to once a node is gone.
 
 ```js

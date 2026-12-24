@@ -2,6 +2,10 @@
 // --- Checkpoint Journal state ----------------------------------------------
 const CHECKPOINTS = [];   // in-memory only — cleared on plugin reload, see api.info().checkpoints
 const CHECKPOINTS_MAX = 50; // bound memory on a long-running session
+const SNAPSHOTS_MAX = 5000; // layers remembered over all checkpoints: the oldest checkpoints go first
+const EDITS_MAX = 2000;     // layers remembered on their own per checkpoint, see trackEdit()
+const EDITS_MAX_MS = 1500;  // and the time that may take
+const RESTORED_IDS_MAX = 100;
 let activeCheckpoint = null;
 let checkpointSeq = 0;
 
@@ -33,36 +37,107 @@ function beginCheckpoint(label) {
         if (at !== -1) CHECKPOINTS.splice(at, 1);
         return { checkpoint_id: null, created: [], modified: [] };
       }
-      return { checkpoint_id: cp.id, created: cp.created.slice(), modified: cp.modified.map(m => m.id), overlays: (cp.overlays || []).slice() };
+      let total = CHECKPOINTS.reduce((n, c) => n + c.modified.length, 0);
+      while (total > SNAPSHOTS_MAX && CHECKPOINTS.length > 1 && CHECKPOINTS[0] !== cp) total -= CHECKPOINTS.shift().modified.length;
+      // `modified` is what the reply lists: layers snapshotted on purpose, not every edited one.
+      const modified = cp.modified.filter(m => !m.auto).map(m => m.id);
+      return { checkpoint_id: cp.id, created: cp.created.slice(), modified, overlays: (cp.overlays || []).slice() };
     }
   };
 }
 
+const SIZING_KEYS = [
+  "layoutPositioning", "primaryAxisSizingMode", "counterAxisSizingMode",
+  "layoutSizingHorizontal", "layoutSizingVertical", "layoutGrow", "layoutAlign", "textAutoResize"
+];
+const LOOK_KEYS = [
+  "opacity", "visible", "cornerRadius", "topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius", "reactions",
+  "name", "locked", "blendMode", "isMask", "strokes", "strokeStyleId", "strokeWeight",
+  "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "strokeCap", "strokeJoin",
+  "dashPattern", "effects", "effectStyleId", "clipsContent", "constraints", "description"
+];
+// Before the sizes: they decide what a size means.
+const LAYOUT_KEYS = ["layoutMode", "layoutWrap", "minWidth", "maxWidth", "minHeight", "maxHeight"];
+const SPACING_KEYS = [
+  "itemSpacing", "counterAxisSpacing", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom",
+  "primaryAxisAlignItems", "counterAxisAlignItems", "counterAxisAlignContent", "strokesIncludedInLayout", "itemReverseZIndex"
+];
+const TYPE_KEYS = [
+  "fontName", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "paragraphIndent", "textCase", "textDecoration",
+  "textAlignHorizontal", "textAlignVertical", "textTruncation", "maxLines", "textStyleId"
+];
+// Read-only in the Plugin API today: tried one by one, like everything else.
+const OVERLAY_KEYS = ["overlayPositionType", "overlayBackground", "overlayBackgroundInteraction"];
+const SIBLINGS_MAX = 50;
+const ORDER_MAX = 1000;
+const SNAPSHOT_KEYS = ["x", "y", "rotation", "fills", "fillStyleId", "characters"]
+  .concat(SIZING_KEYS, LOOK_KEYS, LAYOUT_KEYS, SPACING_KEYS, TYPE_KEYS);
+
+const plainCopy = (v) => (v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v);
+
+function sameValue(a, b) {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 0.01;
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
+// A property that refuses to read (mixed values, locked nodes) is left out: less gets restored
+// for that node, the checkpoint itself never fails.
 function snapshotNodeProps(node) {
   const snap = { id: node.id };
-  try {
-    if ("x" in node) snap.x = node.x;
-    if ("y" in node) snap.y = node.y;
-    if ("width" in node && "height" in node && typeof node.resize === "function") {
-      snap.width = node.width;
-      snap.height = node.height;
-    }
-    if ("fills" in node && node.fills !== figma.mixed) snap.fills = JSON.parse(JSON.stringify(node.fills));
-    if (node.type === "TEXT" && "characters" in node) snap.characters = node.characters;
-    if ("opacity" in node) snap.opacity = node.opacity;
-    if ("visible" in node) snap.visible = node.visible;
-    if ("cornerRadius" in node && node.cornerRadius !== figma.mixed) snap.cornerRadius = node.cornerRadius;
-    if (Array.isArray(node.reactions)) snap.reactions = JSON.parse(JSON.stringify(node.reactions));
-    if ("overlayPositionType" in node) {
-      snap.overlayPositionType = node.overlayPositionType;
-      snap.overlayBackground = JSON.parse(JSON.stringify(node.overlayBackground || { type: "NONE" }));
-      snap.overlayBackgroundInteraction = node.overlayBackgroundInteraction;
-    }
-  } catch (e) {
-    // A property that refuses to read (mixed values, locked nodes) just means
-    // less gets restored for that node — never fails the checkpoint itself.
+  const read = (key, get) => {
+    try {
+      const v = get ? get() : key in node ? node[key] : undefined;
+      if (v !== undefined && v !== figma.mixed) snap[key] = plainCopy(v);
+    } catch (e) {}
+  };
+  SNAPSHOT_KEYS.concat(OVERLAY_KEYS).forEach(k => read(k));
+  if (typeof node.resize === "function" || typeof node.resizeWithoutConstraints === "function") { read("width"); read("height"); }
+  if (node.type === "TEXT") read("textStyles", () => mixedTextStyles(node));
+  if (node.type === "INSTANCE") {
+    read("mainComponent", () => (node.mainComponent ? node.mainComponent.id : undefined));
+    read("componentProperties", () => instanceValues(node));
   }
+  read("boundVariables", () => boundFields(node));
   return snap;
+}
+
+// { field: variable id } for the fields with one variable; those of a paint travel with the paint.
+function boundFields(node) {
+  const bound = node.boundVariables;
+  if (!bound) return undefined;
+  const out = {};
+  Object.keys(bound).forEach(k => { if (bound[k] && typeof bound[k].id === "string") out[k] = bound[k].id; });
+  return Object.keys(out).length ? out : undefined;
+}
+
+function instanceValues(node) {
+  const props = node.componentProperties || {};
+  const out = {};
+  Object.keys(props).forEach(k => {
+    if (["VARIANT", "TEXT", "BOOLEAN", "INSTANCE_SWAP"].includes(props[k].type)) out[k] = props[k].value;
+  });
+  return out;
+}
+
+// Styles of the ranges of a text that has more than one: `characters =` gives all of it the first one.
+function mixedTextStyles(node) {
+  if (typeof node.getStyledTextSegments !== "function") return undefined;
+  const fields = TEXT_STYLE_FIELDS.filter(f => node[f[0]] === figma.mixed && typeof node[f[1]] === "function").map(f => f[0]);
+  if (!fields.length) return undefined;
+  return node.getStyledTextSegments(fields).map(seg => {
+    const out = { start: seg.start, end: seg.end };
+    fields.forEach(f => { out[f] = seg[f]; });
+    return out;
+  });
+}
+
+// Where a node sits: its parent and the layers after it (so the order survives a move of several).
+function snapshotPlace(node) {
+  const parent = node.parent;
+  if (!parent || !Array.isArray(parent.children)) return null;
+  const ids = parent.children.map(c => c.id);
+  const at = ids.indexOf(node.id);
+  return at === -1 ? null : { parentId: parent.id, after: ids.slice(at + 1, at + 1 + SIBLINGS_MAX) };
 }
 
 // Node ids are "<session>:<counter>" and the counter only grows, so a node numbered below the
@@ -93,33 +168,171 @@ function recordCreated(node) {
   return node;
 }
 
-function trackModification(node) {
+// opts.place: the caller may move the node to another parent. opts.fit: it resizes the node without
+// applying the children's constraints, so the undo must not apply them either.
+function trackModification(node, opts) {
   if (!activeCheckpoint || !node || !node.id) return node;
-  if (activeCheckpoint.modified.some(m => m.id === node.id)) return node; // first snapshot wins per checkpoint
-  activeCheckpoint.modified.push(snapshotNodeProps(node));
+  let snap = activeCheckpoint.modified.find(m => m.id === node.id); // first snapshot wins per checkpoint
+  if (!snap) {
+    activeCheckpoint.modified.push(snap = snapshotNodeProps(node));
+    if (opts && opts.auto) snap.auto = true;
+  }
+  if (!(opts && opts.auto)) delete snap.auto;
+  if (opts && opts.place && !snap.place) {
+    try {
+      snap.place = snapshotPlace(node);
+      const orders = activeCheckpoint.orders || (activeCheckpoint.orders = {});
+      if (snap.place && !orders[snap.place.parentId] && node.parent.children.length <= ORDER_MAX) {
+        orders[snap.place.parentId] = node.parent.children.map(c => c.id);
+      }
+    } catch (e) {}
+  }
+  if (opts && opts.fit) snap.fit = true;
   return node;
 }
 
-function restoreNodeProps(node, snap) {
-  try {
-    if ("width" in snap && "height" in snap && typeof node.resize === "function") node.resize(snap.width, snap.height);
-    if ("x" in snap) node.x = snap.x;
-    if ("y" in snap) node.y = snap.y;
-    if ("fills" in snap) node.fills = snap.fills;
-    if ("characters" in snap && node.type === "TEXT") node.characters = snap.characters; // best-effort: font may need reloading
-    if ("opacity" in snap) node.opacity = snap.opacity;
-    if ("visible" in snap) node.visible = snap.visible;
-    if ("cornerRadius" in snap) node.cornerRadius = snap.cornerRadius;
-    if ("reactions" in snap) node.reactions = snap.reactions;
-    if ("overlayPositionType" in snap) {
-      // Read-only in the Plugin API: try each, never let it abort the restore.
-      for (const k of ["overlayPositionType", "overlayBackground", "overlayBackgroundInteraction"]) {
-        try { if (JSON.stringify(node[k]) !== JSON.stringify(snap[k])) node[k] = snap[k]; } catch (e) {}
-      }
-    }
-  } catch (e) {
-    // Best-effort restore — a single unrestorable property must not abort the rest of the rollback.
+// True for a layer that was there before this checkpoint. Like isForeignNode(), without walking
+// the whole journal for every layer, and for layers inside instances ("I12:3;4:5") too.
+function wasThereBefore(cp, node) {
+  const own = /^I?(\d+):(\d+)/.exec(node.id);
+  if (!own) return true;
+  const first = cp.firstIds || (cp.firstIds = { read: 0, bySession: {} });
+  for (; first.read < cp.created.length; first.read++) {
+    const m = /^(\d+):(\d+)$/.exec(String(cp.created[first.read]));
+    if (m) first.bySession[m[1]] = Math.min(Number(m[2]), m[1] in first.bySession ? first.bySession[m[1]] : Infinity);
   }
+  return !(own[1] in first.bySession) || Number(own[2]) < first.bySession[own[1]];
+}
+
+// Called by the rewritten script right before it changes `node` (see clone-tracking.js). Must
+// never throw and never slow a script down for long: past the limits a layer is only counted.
+function trackEdit(node, opts) {
+  const cp = activeCheckpoint;
+  if (!cp || node === null || typeof node !== "object") return;
+  try {
+    if (!isNodeLike(node) || !("parent" in node) || node.type === "DOCUMENT") return;
+    const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers
+    const want = opts.place ? 2 : opts.layers ? 3 : 1;
+    const had = seen.get(node.id) || 0;
+    if (had === want || (had && want === 1)) return;
+    seen.set(node.id, want);
+    if (!wasThereBefore(cp, node)) return;
+    const known = cp.modified.length > 0 && had ? cp.modified.find(m => m.id === node.id) : null;
+    if (!known && ((cp.edits || 0) >= EDITS_MAX || (cp.editMs || 0) >= EDITS_MAX_MS)) {
+      if (!had) cp.notTracked = (cp.notTracked || 0) + 1;
+      return;
+    }
+    const t0 = Date.now();
+    const count = cp.modified.length;
+    trackModification(node, opts.place ? { place: true, auto: true } : { auto: true });
+    if (cp.modified.length > count) cp.edits = (cp.edits || 0) + 1;
+    cp.editMs = (cp.editMs || 0) + Date.now() - t0;
+    if (opts.layers && node.type !== "INSTANCE" && Array.isArray(node.children)) node.children.forEach(ch => trackEdit(ch, {}));
+  } catch (e) {}
+}
+
+function restorePlace(node, place) {
+  const parent = figma.getNodeById(place.parentId);
+  if (!parent || parent.removed || typeof parent.insertChild !== "function") return;
+  const ids = parent.children.map(c => c.id);
+  const next = place.after.find(id => ids.includes(id));
+  const at = ids.indexOf(node.id);
+  if (at !== -1 && (next === undefined || at < ids.indexOf(next))) return; // still there, in order
+  // Last first: insertChild() of a node that already is in this parent counts indexes differently.
+  parent.appendChild(node);
+  if (next !== undefined) parent.insertChild(ids.filter(id => id !== node.id).indexOf(next), node);
+}
+
+// Puts the layers of a parent back in the order they had; layers it did not have then keep their slots.
+function restoreOrder(parentId, order) {
+  const parent = figma.getNodeById(parentId);
+  if (!parent || parent.removed || typeof parent.insertChild !== "function") return;
+  const now = parent.children.map(c => c.id);
+  const known = order.filter(id => now.includes(id));
+  let k = 0;
+  const target = now.map(id => (known.includes(id) ? known[k++] : id));
+  target.forEach((id, i) => {
+    if (parent.children[i].id !== id) parent.insertChild(i, figma.getNodeById(id)); // it comes from further down: i stays right
+  });
+}
+
+function restoreInstanceValues(node, saved) {
+  const apply = (variants) => {
+    const now = node.componentProperties || {};
+    const patch = {};
+    Object.keys(saved).forEach(k => {
+      if (now[k] && (now[k].type === "VARIANT") === variants && now[k].value !== saved[k]) patch[k] = saved[k];
+    });
+    if (Object.keys(patch).length) node.setProperties(patch);
+  };
+  apply(true); // the variant first: it decides which of the other properties exist
+  apply(false);
+}
+
+function restoreText(node, snap) {
+  if (node.characters !== snap.characters) node.characters = snap.characters; // best-effort: font may need reloading
+  if (!snap.textStyles || sameValue(mixedTextStyles(node), snap.textStyles)) return;
+  TEXT_STYLE_FIELDS.forEach(([field, setter]) => {
+    snap.textStyles.forEach(seg => { if (seg[field] !== undefined) node[setter](seg.start, seg.end, seg[field]); });
+  });
+}
+
+// Axes whose size comes from the content or from the parent: nothing to set there.
+function autoAxes(snap) {
+  const auto = (v) => v === "HUG" || v === "FILL";
+  return {
+    w: auto(snap.layoutSizingHorizontal) || snap.textAutoResize === "WIDTH_AND_HEIGHT",
+    h: auto(snap.layoutSizingVertical) || snap.textAutoResize === "WIDTH_AND_HEIGHT" || snap.textAutoResize === "HEIGHT"
+  };
+}
+
+// Only what differs is written: resize() turns HUG into FIXED, x / y throw inside an instance, and
+// a write that changes nothing can still detach a style. One refused property never stops the rest.
+function restoreNodeProps(node, snap) {
+  const attempt = (fn) => { try { fn(); } catch (e) {} };
+  const put = (key) => attempt(() => { if (key in snap && !sameValue(node[key], snap[key])) node[key] = snap[key]; });
+  TYPE_KEYS.forEach(put);
+  if (snap.characters !== undefined) attempt(() => restoreText(node, snap));
+  LAYOUT_KEYS.concat(SIZING_KEYS).forEach(put);
+  if ("width" in snap && "height" in snap) attempt(() => {
+    const auto = autoAxes(snap);
+    const w = auto.w ? node.width : snap.width;
+    const h = auto.h ? node.height : snap.height;
+    if (sameValue(node.width, w) && sameValue(node.height, h)) return;
+    if (typeof node.resizeWithoutConstraints === "function" && (snap.fit || typeof node.resize !== "function")) node.resizeWithoutConstraints(w, h);
+    else node.resize(w, h);
+    SIZING_KEYS.forEach(put);
+  });
+  SPACING_KEYS.concat(["rotation", "x", "y", "fills", "fillStyleId"], LOOK_KEYS, OVERLAY_KEYS).forEach(put);
+  Object.keys(snap.boundVariables || {}).forEach(k => attempt(() => { // a plain value unbinds its variable
+    if ((boundFields(node) || {})[k] === snap.boundVariables[k]) return;
+    const variable = figma.variables.getVariableById(snap.boundVariables[k]);
+    if (variable) node.setBoundVariable(k, variable);
+  }));
+}
+
+// Writing to a text needs its font, and the old one may never have been loaded in this session.
+async function loadCheckpointFonts(id) {
+  const cp = id === "last" ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack) : CHECKPOINTS.find(c => c.id === id);
+  if (!cp) return;
+  const fonts = new Map();
+  const add = (f) => { if (f && f.family && f.style) fonts.set(f.family + "|" + f.style, f); };
+  cp.modified.forEach(snap => { add(snap.fontName); (snap.textStyles || []).forEach(seg => add(seg.fontName)); });
+  await Promise.all([...fonts.values()].slice(0, 20).map(f => loadFontOnce(f).catch(() => {})));
+}
+
+// Names of the properties that are not back to what the snapshot says.
+function unrestoredProps(node, snap) {
+  const now = snapshotNodeProps(node);
+  const auto = autoAxes(snap);
+  const placed = hasAutoLayout(node.parent) && node.layoutPositioning !== "ABSOLUTE"; // x / y are the parent's business
+  const lost = Object.keys(snap).filter(k => {
+    if (k === "id" || k === "fit" || k === "place" || k === "auto") return false;
+    if ((k === "width" && auto.w) || (k === "height" && auto.h) || ((k === "x" || k === "y") && placed)) return false;
+    return !sameValue(now[k], snap[k]);
+  });
+  if (snap.place && (!node.parent || node.parent.id !== snap.place.parentId)) lost.unshift("parent");
+  return lost;
 }
 
 function rollbackCheckpoint(id) {
@@ -140,6 +353,18 @@ function rollbackCheckpoint(id) {
   const restored = [];
   const missing = [];
   const kept = [];
+  const incomplete = [];
+
+  // Moved layers go home first, last one first: then a container this checkpoint created is empty
+  // and can be removed, and each layer finds the sibling it stood before.
+  for (const snap of cp.modified.slice().reverse()) {
+    const node = snap.place && figma.getNodeById(snap.id);
+    if (node) { try { restorePlace(node, snap.place); } catch (e) {} }
+  }
+
+  for (const parentId of Object.keys(cp.orders || {})) {
+    try { restoreOrder(parentId, cp.orders[parentId]); } catch (e) {}
+  }
 
   // Undo creations. Order doesn't matter for correctness — node.remove() takes
   // its whole subtree with it, so removing a still-present descendant after its
@@ -152,10 +377,29 @@ function rollbackCheckpoint(id) {
     }
   }
 
+  // Component properties before the rest: they can replace the layers and the size of an instance.
+  for (const snap of cp.modified) {
+    const node = (snap.componentProperties || snap.mainComponent) && figma.getNodeById(snap.id);
+    if (!node) continue;
+    try {
+      const main = snap.mainComponent && (!node.mainComponent || node.mainComponent.id !== snap.mainComponent) && figma.getNodeById(snap.mainComponent);
+      if (main) node.swapComponent(main);
+    } catch (e) {}
+    try { if (snap.componentProperties) restoreInstanceValues(node, snap.componentProperties); } catch (e) {}
+  }
   for (const snap of cp.modified) {
     const node = figma.getNodeById(snap.id);
     if (node) { restoreNodeProps(node, snap); restored.push(snap.id); }
     else missing.push(snap.id);
+  }
+  // Checked after everything is back: restoring one node can move or resize another.
+  for (const snap of cp.modified) {
+    const node = figma.getNodeById(snap.id);
+    if (!node) continue;
+    try {
+      const properties = unrestoredProps(node, snap);
+      if (properties.length > 0) incomplete.push({ id: snap.id, properties });
+    } catch (e) {}
   }
 
   if (kept.length > 0 && removed.length === 0 && restored.length === 0) {
@@ -166,6 +410,9 @@ function rollbackCheckpoint(id) {
   }
   cp.rolledBack = true;
   const report = { checkpoint_id: cp.id, label: cp.label, removed, restored, missing };
+  if (restored.length > RESTORED_IDS_MAX) { report.restored = restored.slice(0, RESTORED_IDS_MAX); report.restored_total = restored.length; }
+  if (incomplete.length > 0) report.incomplete = incomplete.slice(0, RESTORED_IDS_MAX); // still on the canvas, but not as it was
+  if (cp.notTracked) report.not_tracked = cp.notTracked; // edited layers past the limit: they stay as edited
   if (kept.length > 0) report.kept = kept; // new containers that hold older layers stay on the canvas
   return report;
 }

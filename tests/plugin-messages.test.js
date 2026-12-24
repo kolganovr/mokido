@@ -1441,10 +1441,16 @@ async function undoAndZoomChecks() {
   t = setup();
   const alive = (id) => { const n = t.stub.get(id); return !!n && !n.removed; };
   r = await t.exec("const f = figma.createFrame(); f.appendChild(figma.getNodeById('" + t.other.id + "')); return f.id;", { writes: true });
+  let home = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
+  check("an older layer put into a new frame goes back, the frame goes away", home.result.success && home.result.result.removed.join() === r.result.result &&
+    alive(t.other.id) && t.stub.get(t.other.id).parent.type === "PAGE" && !alive(r.result.result), JSON.stringify(home.result));
+  // f["appendChild"] is a move the journal does not see.
+  t = setup();
+  r = await t.exec("const f = figma.createFrame(); f['appendChild'](figma.getNodeById('" + t.other.id + "')); return f.id;", { writes: true });
   let back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
   check("rollback keeps a new frame that holds an older layer", back.result.success === false && /Ctrl\+Z/.test(back.result.error) && back.undo === 0 && alive(t.other.id) && alive(r.result.result), JSON.stringify(back.result));
   t = setup();
-  r = await t.exec("const f = figma.createFrame(); f.appendChild(figma.getNodeById('" + t.other.id + "')); const spare = figma.createFrame(); return [f.id, spare.id];", { writes: true });
+  r = await t.exec("const f = figma.createFrame(); f['appendChild'](figma.getNodeById('" + t.other.id + "')); const spare = figma.createFrame(); return [f.id, spare.id];", { writes: true });
   back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
   check("rollback removes the rest and names what it kept", back.result.success && back.result.result.kept.join() === r.result.result[0] && back.result.result.removed.join() === r.result.result[1] && alive(t.other.id), JSON.stringify(back.result));
   t = setup();
@@ -1463,7 +1469,7 @@ async function undoAndZoomChecks() {
   back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
   check("rollback removes them and nothing else", back.result.success && back.result.result.removed.length === 2 && layers() === before, JSON.stringify(back.result));
   check("the first script leaves no throwaway layers behind", !t.stub.get("1:40") && r.result.result[0] === "1:4", JSON.stringify(r.result.result));
-  r = await t.exec("const c = figma.getNodeById('" + t.other.id + "').clone(); c.appendChild(figma.getNodeById('" + comp0.id + "')); return c.id;", { writes: true });
+  r = await t.exec("const c = figma.getNodeById('" + t.other.id + "').clone(); c['appendChild'](figma.getNodeById('" + comp0.id + "')); return c.id;", { writes: true });
   back = await t.run({ type: "ROLLBACK", checkpoint_id: "last" });
   check("rollback keeps a clone that holds an older layer", back.result.success === false && /Ctrl\+Z/.test(back.result.error) && alive(comp0.id) && alive(r.result.result), JSON.stringify(back.result));
   r = await t.exec("const a = 1;\n  figma.currentPage.clone(); a.clone();", { writes: true });

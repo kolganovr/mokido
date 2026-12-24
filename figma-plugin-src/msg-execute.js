@@ -60,11 +60,11 @@ async function onExecute(msg) {
   const cp = beginCheckpoint(actionLabel);
   const trackingFigma = createTrackingFigma();
 
-  // Direct edits (node.fills = ...) never reach the journal, so the server's flag decides for
-  // them. No flag (an older server) counts as a write.
+  // A direct edit can miss the journal (node[key] = ...), so the server's flag decides for it.
+  // No flag (an older server) counts as a write.
   let undoCommitted = false;
   const commitUndoIfWrote = (journal) => {
-    const wrote = writes !== false || journal.created.length > 0 || journal.modified.length > 0;
+    const wrote = writes !== false || !!journal.checkpoint_id;
     if (wrote && !undoCommitted) {
       undoCommitted = true;
       commitUndoStep();

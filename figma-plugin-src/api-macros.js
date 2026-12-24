@@ -208,7 +208,7 @@ function installBridgeMacros(api, ctx) {
     const flow = hasAutoLayout(box);
     let cursor = padding;
     nodes.forEach(n => {
-      trackModification(n);
+      trackModification(n, { place: true });
       const before = n.absoluteTransform;
       box.appendChild(n);
       if (flow) return;                       // AutoLayout places it itself
@@ -246,7 +246,7 @@ function installBridgeMacros(api, ctx) {
     });
     const shiftX = padding - minX;
     const shiftY = padding - minY;
-    trackModification(box);
+    trackModification(box, { fit: true });
     kids.forEach(k => trackModification(k));
     if (shiftX !== 0 || shiftY !== 0) {
       box.x -= shiftX; box.y -= shiftY;

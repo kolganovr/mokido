@@ -247,12 +247,13 @@ the human's own unrelated work.
   "label": "Generate checkout flow",
   "removed":  ["12:34", "12:35"],   // nodes the call created — deleted
   "restored": ["9:11"],             // nodes it modified — properties put back
+                                    // (anything that could not be is listed in "incomplete")
   "missing":  []                    // ids that no longer exist
 }
 ```
 
-Created nodes are tracked automatically via a `Proxy` around `figma.create*()`. Property edits are
-tracked when snapshotted. Deletions are honestly reported as unrecoverable rather than silently lost.
+Created nodes are tracked automatically, and so are the layers a script edits: each is remembered right
+before its first plain edit (`node.x = ...`, `node.fills = ...`, `box.appendChild(node)`). Deletions are honestly reported as unrecoverable rather than silently lost.
 
 ### 4. Read the live canvas for ~700 tokens instead of ~5,000
 

@@ -16,13 +16,32 @@
 // Only code is touched, never strings, comments, template text or regular expressions; when
 // the scanner is not sure about anything, the whole source runs untouched (and untracked).
 // Known gaps: node["clone"](), node.clone?.(), const { clone } = node.
+//
+// Edits of a layer that is already there leave no trace either, so the same pass covers them:
+//     node.x = 5               ->  node[$_p].x = 5             (also +=, ++, node.resize(, node.setProperties( ...)
+//     frame.layoutMode = ...   ->  frame[$_l].layoutMode = ... (its layers are remembered too)
+//     box.appendChild(node)    ->  box[$_a       ](node)       (insertChild: $_b)
+// [$_p] is a getter on Object.prototype: it snapshots the node, once per checkpoint, and returns the
+// same object. It adds characters, so compileTracked remembers where, for the columns in errors.
+// Known gaps: Object.assign(node, ...), node[key] = ..., [a.x, b.x] = ..., ++node.x.
 // ==========================================================================
-const CREATION_PARAMS = ["$_c", "$_i"];
-const CREATION_KEYS = { clone: Symbol("clone"), createInstance: Symbol("createInstance") };
+const CREATION_PARAMS = ["$_c", "$_i", "$_a", "$_b", "$_p", "$_l"];
+const CREATION_KEYS = {
+  clone: Symbol("clone"), createInstance: Symbol("createInstance"),
+  appendChild: Symbol("appendChild"), insertChild: Symbol("insertChild")
+};
+const EDIT_KEYS = { one: Symbol("edit"), layout: Symbol("edit") };
 const CREATION_CALL = {
   clone: { plain: "$_c ]", optional: "[$_c]" },
-  createInstance: { plain: "$_i          ]", optional: "[$_i         ]" }
+  createInstance: { plain: "$_i          ]", optional: "[$_i         ]" },
+  appendChild: { plain: "$_a       ]", optional: "[$_a      ]" },
+  insertChild: { plain: "$_b       ]", optional: "[$_b      ]" }
 };
+const EDITED_PROPS = new Set(SNAPSHOT_KEYS.concat("relativeTransform")); // that one comes back as x, y and rotation
+const EDITING_CALL = /^(?:resize|resizeWithoutConstraints|rescale|setProperties|swapComponent|setBoundVariable|insertCharacters|deleteCharacters|setReactionsAsync|set\w*StyleIdAsync|setRange\w+)$/;
+// What follows the property of an assignment; a false match only costs a snapshot.
+const ASSIGNS = /(?:\s|\/\*[^]*?\*\/|\/\/[^\n]*\n)*(?:=(?![=>])|(?:\+|-|\*\*?|\/|%|&&?|\|\|?|\?\?|\^|<<|>>>?)=(?!=)|\+\+|--)/y;
+const TRACKED_WORD = /\b(?:clone|createInstance|appendChild|insertChild)\b|\.\s*(?:\w+\s*(?:[-+*/%&|^?<>]*=|\+\+|--|\/)|resize|rescale|swapComponent|insertCharacters|deleteCharacters|set[A-Z])/;
 
 function isNodeLike(v) {
   return !!v && typeof v === "object" && typeof v.id === "string" && typeof v.type === "string";
@@ -41,10 +60,24 @@ function installCreationKeys() {
             const what = isNodeLike(this) ? " (" + this.type + " \"" + this.name + "\")" : "";
             throw new TypeError("node." + name + " is not a function" + what);
           }
+          if (name === "appendChild" || name === "insertChild") {
+            trackEdit(name === "appendChild" ? args[0] : args[1], { place: true });
+            return method.apply(this, args);
+          }
           const made = method.apply(this, args);
           // Any object may have a clone() of its own: only a node that came out of a node counts.
           if (isNodeLike(this) && isNodeLike(made) && made.id !== this.id) recordCreated(made);
           return made;
+        }
+      });
+    }
+    for (const kind of Object.keys(EDIT_KEYS)) {
+      Object.defineProperty(Object.prototype, EDIT_KEYS[kind], {
+        enumerable: false, configurable: true,
+        get() {
+          "use strict";
+          trackEdit(this, { layers: kind === "layout" });
+          return this;
         }
       });
     }
@@ -63,8 +96,9 @@ const CREATION_WORD = /[\w$\u0080-\uffff]*/y;
 const CREATION_NUMBER = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/y;
 
 // Finds the calls in `code`. Returns [{ at, name, optional, dot }] (at = the method name, dot = the
-// "." before it), or null when the source cannot be read with certainty.
-function findCreationCalls(code) {
+// "." before it), or null when the source cannot be read with certainty. `edits`, when given, gets
+// the places to put the getter: [{ at, layout, optional }].
+function findCreationCalls(code, edits) {
   const hits = [];
   const open = [];          // brackets: "{", "[", "${", "(" or "(re" (a "/" after its ")" starts a regex)
   const len = code.length;
@@ -117,6 +151,13 @@ function findCreationCalls(code) {
       const v = CREATION_WORD.exec(code)[0];
       i += v.length;
       push("word", v, at);
+      if (edits && isDot(p2) && !inNew && !(p3 && p3.t === "word" && p3.v === "super")) {
+        const optional = p2.v === "?.";
+        let edit = false;
+        if (EDITED_PROPS.has(v)) { ASSIGNS.lastIndex = i; edit = !optional && ASSIGNS.test(code); }
+        else edit = EDITING_CALL.test(v);
+        if (edit) edits.push({ at: optional ? p2.at + 2 : p2.at, layout: v === "layoutMode", optional });
+      }
       continue;
     }
     if (/\d/.test(c) || (c === "." && /\d/.test(code[i + 1] || ""))) {
@@ -213,21 +254,38 @@ function findCreationCalls(code) {
 function untrackCreationCalls(text) {
   if (typeof text !== "string" || text.indexOf("$_") === -1) return text;
   return text
+    .replace(/\?\.\[\$_[pl]\]\./g, "?.").replace(/\[\$_[pl]\]/g, "")
+    .replace(/\[\$_a {6}\]/g, "appendChild").replace(/\[\$_b {6}\]/g, "insertChild")
+    .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_a {7}\]/g, ".$1appendChild")
+    .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_b {7}\]/g, ".$1insertChild")
     .replace(/\[\$_c\]/g, "clone").replace(/\[\$_i {9}\]/g, "createInstance")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_c \]/g, ".$1clone")
     .replace(/\[((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*)\$_i {10}\]/g, ".$1createInstance");
 }
 
 // The source to compile: rewritten, or the original when there is nothing to do or any doubt.
-function trackCreationCalls(code) {
-  if (typeof code !== "string" || !/\b(clone|createInstance)\b/.test(code)) return code;
+// `shifts`, when given, gets [{ at, by }]: characters added before the position `at` of the original.
+function trackCreationCalls(code, shifts) {
+  if (typeof code !== "string" || !TRACKED_WORD.test(code)) return code;
   if (CREATION_PARAMS.some(p => code.indexOf(p) !== -1)) return code;
   // Source text compiled by the script itself does not see the two parameters.
   if (/\bFunction\s*\(|\beval\s*\(/.test(code)) return code;
-  const hits = findCreationCalls(code);
-  if (!hits || hits.length === 0 || !installCreationKeys()) return code;
+  const edits = [];
+  const calls = findCreationCalls(code, edits);
+  // An object without a prototype has no getter: `Object.create(null).x = 1` must go on working.
+  if (/\bcreate\s*\(\s*null\b|__proto__|setPrototypeOf/.test(code)) edits.length = 0;
+  if (!calls || calls.length + edits.length === 0 || !installCreationKeys()) return code;
+  const place = (h) => (h.name && !h.optional ? h.dot : h.at);
+  const hits = calls.concat(edits).sort((a, b) => place(a) - place(b));
   let out = "", from = 0;
   for (const h of hits) {
+    if (!h.name) {
+      const add = (h.layout ? "[$_l]" : "[$_p]") + (h.optional ? "." : "");
+      out += code.slice(from, h.at) + add;
+      from = h.at;
+      if (shifts) shifts.push({ at: h.at, by: add.length });
+      continue;
+    }
     if (h.optional) out += code.slice(from, h.at) + CREATION_CALL[h.name].optional;
     else out += code.slice(from, h.dot) + "[" + code.slice(h.dot + 1, h.at) + CREATION_CALL[h.name].plain;
     from = h.at + h.name.length;
@@ -238,13 +296,33 @@ function trackCreationCalls(code) {
 // Compiles `code` with `Ctor` (Function or AsyncFunction) so that its clone() and
 // createInstance() calls are journaled. The original is compiled first: syntax errors are
 // about the code the agent sent, and a rewrite that does not compile is dropped.
+const COLUMN_SHIFTS = new Map(); // script -> the shifts of its rewrite, for the last few scripts
 function compileTracked(Ctor, params, code) {
   const original = new Ctor(...params, code);
-  const tracked = trackCreationCalls(code);
+  const shifts = [];
+  const tracked = trackCreationCalls(code, shifts);
   if (tracked === code) return original;
   let fn;
   try { fn = new Ctor(...CREATION_PARAMS, ...params, tracked); } catch (e) { return original; }
+  COLUMN_SHIFTS.delete(code);
+  if (shifts.length) COLUMN_SHIFTS.set(code, shifts);
+  if (COLUMN_SHIFTS.size > 5) COLUMN_SHIFTS.delete(COLUMN_SHIFTS.keys().next().value);
   return function (...args) {
-    return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, ...args);
+    return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, CREATION_KEYS.appendChild, CREATION_KEYS.insertChild,
+      EDIT_KEYS.one, EDIT_KEYS.layout, ...args);
   };
+}
+
+// The column in the script as the agent wrote it (1-based), from the column in its rewrite.
+function originalColumn(code, line, column) {
+  const shifts = COLUMN_SHIFTS.get(code);
+  if (!shifts || !column) return column;
+  const start = code.split("\n").slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+  let at = start + column - 1;
+  for (const s of shifts) {
+    if (s.at < start) continue;
+    if (at < s.at + s.by) return Math.min(at, s.at) - start + 1;
+    at -= s.by;
+  }
+  return at - start + 1;
 }

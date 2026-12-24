@@ -93,6 +93,7 @@ async function onRollback(msg) {
   const actionLabel = `Rollback ${checkpoint_id || 'last'}`;
 
   try {
+    await loadCheckpointFonts(checkpoint_id || 'last');
     const result = rollbackCheckpoint(checkpoint_id || 'last');
     commitUndoStep();
     zoomToNodes(result.restored);

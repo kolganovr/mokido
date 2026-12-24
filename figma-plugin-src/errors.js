@@ -109,7 +109,8 @@ function fontTimeoutError(message) {
 }
 
 function enrichBridgeError(err) {
-  const message = (err && err.message) ? err.message : String(err);
+  // [$_p] of clone-tracking.js, read from null or undefined.
+  const message = ((err && err.message) ? err.message : String(err)).replace(/'?Symbol\(edit\)'?/, "the property or method used on this line");
   if (typeof FONT_TIMEOUTS !== "undefined" && FONT_TIMEOUTS.size && /unloaded font|font.*(not loaded|must be loaded)/i.test(message)) return fontTimeoutError(message);
   for (const rule of BRIDGE_ERROR_HINTS) {
     if (rule.test.test(message)) return { message, hint: rule.hint, code: rule.code };
@@ -154,7 +155,7 @@ function locateErrorInCode(stack, code, calibration) {
     if (f.file !== calibration.file) continue;
     const line = f.line - calibration.offset;
     if (line < 1 || line > lines.length) continue;      // a plugin frame that happens to share the token
-    return { line: line, column: f.column, at: lines[line - 1].trim().slice(0, 160) };
+    return { line: line, column: originalColumn(code, line, f.column), at: lines[line - 1].trim().slice(0, 160) };
   }
   return null;
 }

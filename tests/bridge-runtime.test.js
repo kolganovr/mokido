@@ -446,6 +446,20 @@ console.log("\n== clone tracking: the scanner ==");
       out.length === code.length && out.split("\n").length === code.split("\n").length &&
       (want && want.length ? out !== code : out === code) && untrackCreationCalls(out) === code, out);
   }
+  // Edits of a layer: [name, source, rewrite]
+  for (const [name, code, want] of [
+    ["assignments", "a.x = 1; a.b[0].y += 2; f(z).fills=[]; a.opacity ??= 1; a.x++", "a[$_p].x = 1; a.b[0][$_p].y += 2; f(z)[$_p].fills=[]; a[$_p].opacity ??= 1; a[$_p].x++"],
+    ["comparisons and reads", "a.x == 1; a.x === 1; a.x >= 1; a.x <= 1; a.x != 1; b = a.x; x = 1; a.x => 1", null],
+    ["Auto Layout, on the next line", "a\n  .layoutMode = 'NONE'", "a\n  [$_l].layoutMode = 'NONE'"],
+    ["methods", "a.resize(1, 2); a?.resize(1, 2); a?. setProperties({})", "a[$_p].resize(1, 2); a?.[$_p].resize(1, 2); a?.[$_p]. setProperties({})"],
+    ["moves", "a.appendChild(b); a?.insertChild(0, b)", "a[$_a       ](b); a?.[$_b      ](0, b)"],
+    ["strings, comments, own names", "'a.x = 1'; /* a.x = 1 */ `a.x = 1`; const x = 1; ({ x: 1 }); a.xx = 1; a.color.r = 1", null],
+    ["super", "class A extends B { set x(v) { super.x = v; } }", null],
+    ["a source with objects without a prototype", "const o = Object.create(null); o.x = 1", null]
+  ]) {
+    const out = trackCreationCalls(code);
+    check("edits: " + name, out === (want || code) && untrackCreationCalls(out) === code, out);
+  }
   check("a script that uses the parameter names is left alone", trackCreationCalls("let $_c = a.clone()") === "let $_c = a.clone()");
   check("a script that compiles text itself is left alone", trackCreationCalls("new Function('n', f); a.clone()") === "new Function('n', f); a.clone()");
   let msg = "";
