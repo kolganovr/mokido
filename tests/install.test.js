@@ -68,7 +68,10 @@ async function main() {
     check("config file was created", fs.existsSync(cfgPath));
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
     check("mokido server registered", !!(cfg.mcpServers && cfg.mcpServers.mokido) && !cfg.mcpServers.figma);
-    check("command is node", cfg.mcpServers.mokido.command === "node");
+    // Desktop apps on macOS and Linux do not see the shell's PATH: they get the full path of this Node.
+    const command = cfg.mcpServers.mokido.command;
+    check("command is node on Windows, the full path of this Node elsewhere", process.platform === "win32" ? command === "node"
+      : path.isAbsolute(command) && fs.realpathSync(command) === fs.realpathSync(process.execPath), command);
     const bridgeToken = cfg.mcpServers.mokido.env.FIGMA_BRIDGE_TOKEN;
     check("bridge token generated", typeof bridgeToken === "string" && bridgeToken.length > 0);
 

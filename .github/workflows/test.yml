@@ -18,10 +18,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Run the seven test suites
+      - name: Run all test suites
         shell: bash
         run: |
+          red=""
           for f in tests/*.test.js; do
             echo "== $f"
-            node "$f"
+            node "$f" || red="$red $f"
           done
+          if [ -n "$red" ]; then echo "Red suites:$red"; exit 1; fi
