@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ Mokido
+# ⚡ Mokido: Figma MCP server
 
 [English](README.md) · **Русский**
 
@@ -139,6 +139,10 @@ npx mokido --doctor   # или: node install.mjs --doctor
 npx mokido --uninstall  # удалить, подробнее в разделе «Удаление»
 npx mokido --help     # все параметры; неизвестный ничего не меняет
 ```
+
+Мост работает на порту 8765. Если его заняла другая программа (например, AnkiConnect, у неё это порт по умолчанию),
+инструменты отвечают `PORT_TAKEN`, а `--doctor` называет её: закройте программу или смените ей порт, Mokido займёт свой
+в течение 5 секунд.
 
 <details>
 <summary><b>Опционально: доступ к Figma Cloud REST API</b></summary>

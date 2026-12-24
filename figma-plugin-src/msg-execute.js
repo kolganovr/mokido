@@ -151,11 +151,11 @@ async function onExecute(msg) {
       }
     }
 
-    const warnings = lintNodes(
+    const warnings = Array.from(cp.blocked).concat(lintNodes(
       (capture_node_ids || []).map(nid => figma.getNodeById(nid)).filter(Boolean)
         .concat(cpResult.created.map(nid => figma.getNodeById(nid)).filter(Boolean))
         .concat(cpResult.modified.map(nid => figma.getNodeById(nid)).filter(Boolean))
-    );
+    ));
 
     if (runningToast) runningToast.cancel();
     if (allowCanvasToast()) {
@@ -242,6 +242,8 @@ async function onExecute(msg) {
       failure.checkpointId = left.checkpoint_id;
     }
     figma.ui.postMessage(failure);
+  } finally {
+    restoreMessageHandler();
   }
 }
 

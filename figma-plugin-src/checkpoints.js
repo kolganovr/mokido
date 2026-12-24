@@ -13,6 +13,7 @@ function beginCheckpoint(label) {
     createdAt: Date.now(),
     created: [],     // node ids, in creation order
     modified: [],    // [{ id, ...snapshotted props }]
+    blocked: new Set(), // window calls of the script that were ignored, see window-guard.js
     committed: false,
     rolledBack: false
   };
@@ -21,6 +22,7 @@ function beginCheckpoint(label) {
   activeCheckpoint = cp;
   return {
     id: cp.id,
+    blocked: cp.blocked,
     commit() {
       cp.committed = true;
       if (activeCheckpoint === cp) activeCheckpoint = null;
@@ -217,6 +219,7 @@ function createTrackingFigma() {
       }
       await loadFontOnce(font);
     });
+    try { guardWindow(override); } catch (e) {} // never at the price of the journal above
     return tracking;
   } catch (e) {
     return figma;

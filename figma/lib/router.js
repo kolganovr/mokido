@@ -215,7 +215,9 @@ async function routeTool(name, args = {}) {
           try {
             const status = await proxyToMaster("/status", { timeoutMs: 5000 });
             if (status && Array.isArray(status.targets)) targets = status.targets;
-          } catch (e) {}
+          } catch (e) {
+            if (e.code === "PORT_TAKEN") throw e;
+          }
         }
         // Session 9672b93e: an empty list sent the model grepping the server
         // source for 8 turns. Nothing is broken — the plugin just isn't running.

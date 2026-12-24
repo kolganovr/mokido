@@ -1,10 +1,10 @@
 <div align="center">
 
-# ⚡ Mokido
+# ⚡ Mokido: Figma MCP server
 
 **English** · [Русский](README.ru.md)
 
-**MCP server for Figma design. Let an AI agent design in Figma — and actually see what it drew.**
+**Write access to the live canvas. Let an AI agent design in Figma — and actually see what it drew.**
 
 <sub>Formerly `figma-mcp-bridge` (`@kolganovr/figma-mcp-bridge` on npm). Old links redirect here.</sub>
 
@@ -141,6 +141,9 @@ npx mokido --doctor   # or: node install.mjs --doctor
 npx mokido --uninstall  # remove it, see "Removing" below
 npx mokido --help     # all options; an unknown one changes nothing
 ```
+
+The bridge uses port 8765. If another program has it (AnkiConnect does by default), the tools answer `PORT_TAKEN` and
+`--doctor` names the program: close it or change its port, Mokido takes the port within 5 seconds.
 
 <details>
 <summary><b>Optional: Figma Cloud REST access</b></summary>

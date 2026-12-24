@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The package says what it is.** The npm and MCP Registry descriptions and the README title now start with "Figma MCP server", so a search for these words can find Mokido. Nothing changes in how it works.
+- **A script can no longer disconnect the plugin.** Code written for an ordinary Figma plugin sets `figma.ui.onmessage`, calls `figma.showUI()` or ends with `figma.closePlugin()`; here that cut the bridge off from its own window, and every later call hung until the plugin was reopened. In `figma_execute_code` and `bridge.define` modules these calls, and `figma.ui.close()`, now do nothing, and the reply names the ignored call in `warnings`. Covered by tests/window-guard.test.js on a stub, not yet tried in live Figma.
+- **A program that holds port 8765 is named.** When another program listened on the bridge port (AnkiConnect uses 8765 by default), the tools answered with its raw reply or "open the plugin", and `figma_list_targets` said there was nothing to debug, so reopening the plugin went on forever. The tools now fail with `PORT_TAKEN` and name the program and its PID; once it is closed, the server takes the port by itself within 5 seconds. `--doctor` reports who holds the port, and an install or update warns about a foreign program. The advice in `AGENTS.md` to stop every `node` process is gone.
+- **An agent with another bridge token is not mistaken for a plugin.** Its rejected call made the other agents answer `PLUGIN_TOKEN_REJECTED` for 10 minutes and ask to import the plugin again.
+
 ## 4.6.0 -- Moki comes alive, safer undo, installer for more clients
 
 **In short.** Moki, the mascot in the plugin window, now has 15 moods and shows at a glance whether the agent is working, waiting, stuck or done. Undo and Pause stay at hand after the work, undo covers copies and instances too and no longer takes older layers with it, and the canvas moves only to what the agent changed. The installer adds VS Code and Copilot CLI, Codex and Gemini CLI, gets `--uninstall` and `--help`, and no longer silently does nothing when `npx mokido` is started through a symlink, as npm does on macOS and Linux. `figma_html` keeps margins, font weights and pills closer to the browser. To update, run `npx mokido@latest --update`, restart your AI client and reopen the plugin.

@@ -291,14 +291,19 @@ function createFigmaStub(opts = {}) {
     },
     ui: {
       onmessage: null,
+      close() { state.windowLost = "ui.close"; },
+      hide() { state.windowHidden = true; },
       postMessage(msg) {
+        if (this !== figma.ui) throw new TypeError("stub: Illegal invocation");
         if (hooks.failPost && hooks.failPost(msg)) throw new Error("stub: DataCloneError");
         assertCloneable(msg, []);
         state.posted.push(plain(msg));
       },
       resize(w, h) { state.resizes.push([w, h]); }
     },
-    showUI(html, o) { state.showUI.push({ html, opts: clone(o) }); }
+    // A second showUI replaces the bridge window, closePlugin and ui.close remove it.
+    showUI(html, o) { state.showUI.push({ html, opts: clone(o) }); if (state.showUI.length > 1) state.windowLost = "showUI"; },
+    closePlugin() { state.windowLost = "closePlugin"; }
   };
   if (opts.noCommitUndo) delete figma.commitUndo; // an older Figma
   // Methods of the figma object are read-only, like the real one.

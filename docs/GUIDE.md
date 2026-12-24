@@ -52,6 +52,7 @@ Four consequences that are not guessable from the outside:
 | Top-level `await` and `return` work; `import` / `export` do not | Return a value to send it back to the model; `await ensureFont(...)` directly. |
 | `eval()` in the Figma sandbox is a **bound** function | By spec every `eval(...)` is therefore an **indirect eval**: it cannot see your locals, and `var` / `function` / `class` declared inside the string reach **neither** the caller **nor** `globalThis`. Building a helper kit through `eval` fails *silently* — the declarations simply do not exist afterwards. **Never use `eval` here.** |
 | `new Function(...)` bodies are ordinary function scopes and share `globalThis` | This is what the `bridge` module loader is built on. Use it instead. |
+| The plugin window **carries the connection** | `figma.closePlugin()`, `figma.showUI()`, `figma.ui.close()` and setting `figma.ui.onmessage` are ignored and named in `warnings`. Leave them out of code copied from an ordinary plugin. |
 
 Ask the runtime itself at any time:
 
@@ -145,7 +146,7 @@ const comp = bridge.componentize(frame);   // records sizing modes by tree posit
 
 ## 0c. Error Hints
 
-Failures coming back from the sandbox carry a `HINT:` line whenever the bridge recognises the failure mode — unloaded fonts, instance overrides, stale node ids, resizing a hugging AutoLayout frame, `pluginData` size limits, and the "helper from my previous call is not defined" case. Read the hint before retrying; it names the API that actually works. Every failure also carries a stable `code` field (`FONT_NOT_LOADED`, `INSTANCE_TRANSFORM_LOCKED`, `STALE_NODE_ID`, `AUTOLAYOUT_HUG_RESIZE`, `FILL_BEFORE_APPEND`, `FIGMA_NETWORK`, `PLUGINDATA_LIMIT`, `SCOPE_LOST`, `CAPTURE_TOO_LARGE`, `BRIDGE_OFFLINE`, `PLUGIN_BUSY`, `PLUGIN_DISCONNECTED`, `NO_CONNECTED_CLIENTS`, `REST_TOKEN_MISSING`, `AMBIGUOUS_TARGET`, `TARGET_NOT_FOUND`, `UNKNOWN_TOOL`, `JOB_NOT_FOUND`, `EXECUTION_PAUSED`) for branching on the error type without parsing prose. When the script changed something before it threw, the reply also has `created`, `modified` and `checkpoint_id`: those layers are still on the canvas.
+Failures coming back from the sandbox carry a `HINT:` line whenever the bridge recognises the failure mode — unloaded fonts, instance overrides, stale node ids, resizing a hugging AutoLayout frame, `pluginData` size limits, and the "helper from my previous call is not defined" case. Read the hint before retrying; it names the API that actually works. Every failure also carries a stable `code` field (`FONT_NOT_LOADED`, `INSTANCE_TRANSFORM_LOCKED`, `STALE_NODE_ID`, `AUTOLAYOUT_HUG_RESIZE`, `FILL_BEFORE_APPEND`, `FIGMA_NETWORK`, `PLUGINDATA_LIMIT`, `SCOPE_LOST`, `CAPTURE_TOO_LARGE`, `BRIDGE_OFFLINE`, `PORT_TAKEN`, `PLUGIN_BUSY`, `PLUGIN_DISCONNECTED`, `NO_CONNECTED_CLIENTS`, `REST_TOKEN_MISSING`, `AMBIGUOUS_TARGET`, `TARGET_NOT_FOUND`, `UNKNOWN_TOOL`, `JOB_NOT_FOUND`, `EXECUTION_PAUSED`) for branching on the error type without parsing prose. When the script changed something before it threw, the reply also has `created`, `modified` and `checkpoint_id`: those layers are still on the canvas.
 
 ---
 

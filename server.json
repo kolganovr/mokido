@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kolganovr/mokido",
-  "description": "Write to a live Figma canvas, get a screenshot back, and roll back mistakes. Zero deps, free plan.",
+  "description": "Figma MCP server: write to the live canvas, get a screenshot back, undo mistakes. Free plan.",
   "repository": {
     "url": "https://github.com/kolganovr/mokido",
     "source": "github"

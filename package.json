@@ -1,7 +1,7 @@
 {
   "name": "mokido",
   "version": "4.6.0",
-  "description": "Zero-dependency MCP bridge with write access to a live Figma canvas, auto-framed screenshot feedback, and one-call rollback. Works on the Figma free plan.",
+  "description": "Figma MCP server with write access: AI agents design on the live canvas, see a screenshot of what they drew, and undo mistakes. Works on the Figma free plan, zero dependencies.",
   "mcpName": "io.github.kolganovr/mokido",
   "bin": {
     "mokido": "install.mjs"
@@ -34,6 +34,8 @@
     "figma",
     "figma-plugin",
     "figma-mcp",
+    "figma-mcp-server",
+    "html-to-figma",
     "mokido",
     "model-context-protocol",
     "ai-agent",

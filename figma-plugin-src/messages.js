@@ -7,7 +7,7 @@ const PAUSABLE_TYPES = new Set([
   'EXECUTE', 'INSERT_COMPONENT_INSTANCE', 'INSERT_SVG', 'SET_VARIABLES_MODE'
 ]);
 
-figma.ui.onmessage = async (msg) => {
+const onBridgeMessage = async (msg) => {
   if (msg.type === 'SET_PAUSED') {
     executionPaused = msg.value === true;
     figma.ui.postMessage({ type: 'PAUSED_STATE', paused: executionPaused });
@@ -172,6 +172,7 @@ figma.ui.onmessage = async (msg) => {
     } catch (e) {}
   }
 };
+figma.ui.onmessage = onBridgeMessage;
 
 // Keep the UI's document-identity payload (used for Target Router focus
 // routing) fresh across page switches without waiting for a poll.

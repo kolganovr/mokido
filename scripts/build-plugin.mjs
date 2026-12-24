@@ -14,7 +14,7 @@ const OUT = path.join(ROOT, "figma-plugin", "code.js");
 const UI = path.join(ROOT, "figma-plugin", "ui.html");
 
 export const PARTS = [
-  "boot", "storage", "checkpoints", "clone-tracking", "node-format", "outline", "tables", "inspect",
+  "boot", "storage", "checkpoints", "clone-tracking", "window-guard", "node-format", "outline", "tables", "inspect",
   "compare", "find-check", "text-context", "api-store", "api-macros", "api-prototype", "api-reads", "errors", "transfer",
   "svg-text", "placement", "components", "capture-lint", "canvas-read", "html-map", "html-margin", "html-grid", "html-ds", "html-inst", "html-img", "html-font", "html-build", "html-bridge",
   "msg-execute", "msg-components", "msg-variables-svg", "msg-canvas", "messages",

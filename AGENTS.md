@@ -102,6 +102,6 @@ The contract tests pin this behaviour (the main ones are listed here; `tests/` h
 - **If tool calls time out:**
   1. Ask the user to make sure Figma Desktop is open and the **Mokido** plugin window is active.
   2. If the plugin shows **`OFFLINE`**, run `node install.mjs --doctor` to verify port `8765` availability.
-  3. If there are zombie Node processes holding port 8765, terminate them (`Stop-Process -Name node -Force` on Windows or `killall node` on macOS) and reload the plugin with `Ctrl + Alt + P`.
+  3. If the doctor or a `PORT_TAKEN` error names a program that holds port 8765, ask the user to close that program (AnkiConnect, for one, uses the same port by default). If it is a hung Mokido server, stop only that PID, with the user's consent. Never stop every `node` process: other MCP servers and the user's own work run on Node too.
 - **Figma Web vs Desktop:** Plugins interacting with local WebSocket bridges (`ws://127.0.0.1:8765`) require **Figma Desktop**. Web browser versions of Figma block loopback sockets due to Mixed Content policies.
 

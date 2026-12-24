@@ -233,6 +233,7 @@ function beginCheckpoint(label) {
     createdAt: Date.now(),
     created: [],     // node ids, in creation order
     modified: [],    // [{ id, ...snapshotted props }]
+    blocked: new Set(), // window calls of the script that were ignored, see window-guard.js
     committed: false,
     rolledBack: false
   };
@@ -241,6 +242,7 @@ function beginCheckpoint(label) {
   activeCheckpoint = cp;
   return {
     id: cp.id,
+    blocked: cp.blocked,
     commit() {
       cp.committed = true;
       if (activeCheckpoint === cp) activeCheckpoint = null;
@@ -437,6 +439,7 @@ function createTrackingFigma() {
       }
       await loadFontOnce(font);
     });
+    try { guardWindow(override); } catch (e) {} // never at the price of the journal above
     return tracking;
   } catch (e) {
     return figma;
@@ -691,6 +694,39 @@ function compileTracked(Ctor, params, code) {
   return function (...args) {
     return fn.call(this, CREATION_KEYS.clone, CREATION_KEYS.createInstance, ...args);
   };
+}
+// The plugin window holds the WebSocket: a script that replaces its message handler, opens
+// another window or closes the plugin would cut the bridge off, and every later call would hang
+// until the user reopens the plugin. Code written for an ordinary plugin does exactly that, so
+// scripts get a `figma` where these calls do nothing and leave a note for the reply's `warnings`.
+function noteBlocked(what) {
+  if (!activeCheckpoint) return;
+  activeCheckpoint.blocked.add(`${what} was ignored: the Mokido window keeps the connection to your agent. Leave it out, scripts need no window or closePlugin here.`);
+}
+
+function guardWindow(override) {
+  const real = figma.ui;
+  // Own properties over the real object: its methods need the real `this`.
+  const ui = Object.create(real);
+  for (const name of ["postMessage", "resize", "reposition", "show", "hide", "on", "once", "off"]) {
+    if (typeof real[name] === "function") {
+      Object.defineProperty(ui, name, { value: real[name].bind(real), writable: true, enumerable: true, configurable: true });
+    }
+  }
+  Object.defineProperty(ui, "close", { value() { noteBlocked("figma.ui.close()"); }, enumerable: true });
+  Object.defineProperty(ui, "onmessage", {
+    get() { return undefined; },
+    set() { noteBlocked("figma.ui.onmessage = ..."); },
+    enumerable: true
+  });
+  override("ui", ui);
+  override("showUI", () => { noteBlocked("figma.showUI()"); });
+  override("closePlugin", () => { noteBlocked("figma.closePlugin()"); });
+}
+
+// For a script that got past the guard (the global `figma`, not the parameter).
+function restoreMessageHandler() {
+  try { figma.ui.onmessage = onBridgeMessage; } catch (e) {}
 }
 
 // ==========================================================================
@@ -5780,11 +5816,11 @@ async function onExecute(msg) {
       }
     }
 
-    const warnings = lintNodes(
+    const warnings = Array.from(cp.blocked).concat(lintNodes(
       (capture_node_ids || []).map(nid => figma.getNodeById(nid)).filter(Boolean)
         .concat(cpResult.created.map(nid => figma.getNodeById(nid)).filter(Boolean))
         .concat(cpResult.modified.map(nid => figma.getNodeById(nid)).filter(Boolean))
-    );
+    ));
 
     if (runningToast) runningToast.cancel();
     if (allowCanvasToast()) {
@@ -5871,6 +5907,8 @@ async function onExecute(msg) {
       failure.checkpointId = left.checkpoint_id;
     }
     figma.ui.postMessage(failure);
+  } finally {
+    restoreMessageHandler();
   }
 }
 
@@ -6717,7 +6755,7 @@ const PAUSABLE_TYPES = new Set([
   'EXECUTE', 'INSERT_COMPONENT_INSTANCE', 'INSERT_SVG', 'SET_VARIABLES_MODE'
 ]);
 
-figma.ui.onmessage = async (msg) => {
+const onBridgeMessage = async (msg) => {
   if (msg.type === 'SET_PAUSED') {
     executionPaused = msg.value === true;
     figma.ui.postMessage({ type: 'PAUSED_STATE', paused: executionPaused });
@@ -6882,6 +6920,7 @@ figma.ui.onmessage = async (msg) => {
     } catch (e) {}
   }
 };
+figma.ui.onmessage = onBridgeMessage;
 
 // Keep the UI's document-identity payload (used for Target Router focus
 // routing) fresh across page switches without waiting for a poll.

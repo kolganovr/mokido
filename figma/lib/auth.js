@@ -23,7 +23,9 @@ function hasValidToken(req) {
 function isAuthorized(req) {
   if (!isOriginAllowed(req)) return false;
   if (hasValidToken(req)) return true;
-  noteRejectedPlugin(req);
+  // Only a browser window sends Origin or opens a WebSocket here. Another agent's
+  // server or --doctor with a different token is not a plugin copy.
+  if (req.headers["origin"] || req.headers["upgrade"]) noteRejectedPlugin(req);
   return false;
 }
 

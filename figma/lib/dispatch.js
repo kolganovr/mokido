@@ -4,6 +4,7 @@ const { recentlyRejectedPlugin, wrongPluginCopyMessage } = require("./auth");
 const { jobs, touchJob, findBusyJob, quietMs, errorDetails } = require("./jobs");
 const { tryBecomeMaster } = require("./master");
 const { stripFontMemoCode } = require("./script-prep");
+const { portTakenError } = require("./port-owner");
 
 // Target Router — picks WHICH connected Figma document a command goes to.
 // `targetFileName`, when given, filters to clients reporting that fileName and
@@ -209,11 +210,21 @@ function foldLate(data) {
   }
 }
 
+// A reply of the shape the master gives on this path. A stranger on the port may
+// well answer 200 with JSON of its own.
+function isMasterReply(pathname, data) {
+  if (!data || typeof data !== "object") return false;
+  if ("success" in data || data.__escalated || Array.isArray(data.targets)) return true;
+  return pathname.indexOf("/job") === 0 && ("status" in data || "ok" in data); // older masters: { ok: false, code }
+}
+
 async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000 } = {}) {
   // /job tells the master whose late results to hand back (the router builds the path).
   if (pathname.indexOf("/job?") === 0) pathname += "&origin=" + encodeURIComponent(ORIGIN_ID);
   const controller = new AbortController();
   let zombie = false;
+  let answered = false;
+  let fromMaster = false; // the reply has the shape of the master's own error
   const abortTimer = setTimeout(() => controller.abort(), timeoutMs);
   const probeTimer = setTimeout(async () => {
     try {
@@ -238,6 +249,7 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal
     });
+    answered = true;
     if (!res.ok) {
       const errText = await res.text();
       let detail = errText;
@@ -245,6 +257,7 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
       let loc = {};
       try {
         const parsed = JSON.parse(errText);
+        fromMaster = res.status === 500 && (parsed.success === false || parsed.ok === false); // /execute, /job
         detail = parsed.error || errText;
         code = parsed.code || null;
         loc = errorDetails(parsed);
@@ -264,6 +277,10 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
       throw err;
     }
     const data = await res.json();
+    if (!isMasterReply(pathname, data)) {
+      const taken = await portTakenError(BRIDGE_PORT, BRIDGE_TOKEN, true);
+      if (taken) throw taken;
+    }
     foldLate(data);
     if (pathname !== "/execute" || data.success || data.__escalated) return data;
     const err = new Error(data.error || "Execution failed in Figma sandbox");
@@ -271,6 +288,10 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
     Object.assign(err, errorDetails(data));
     throw err;
   } catch (err) {
+    // Not a word about the plugin if the port belongs to someone else.
+    if (err && (err.code === "PORT_TAKEN" || err.code === "BRIDGE_TOKEN_REQUIRED")) throw err;
+    const taken = fromMaster ? null : await portTakenError(BRIDGE_PORT, BRIDGE_TOKEN, answered);
+    if (taken) throw taken;
     // The owner of :8765 is gone, or alive but wedged — claim the port
     // ourselves so the NEXT call succeeds instead of failing forever.
     const cause = err && err.cause ? err.cause.code : null;

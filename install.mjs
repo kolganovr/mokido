@@ -15,6 +15,7 @@ import { readCodexServer, writeCodexServer, removeCodexServer } from "./install-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { computeCodeHash } = createRequire(import.meta.url)("./figma/lib/codehash.js");
 const { buildLabel } = createRequire(import.meta.url)("./figma/lib/buildinfo.js");
+const { portOwner, probePort, describeOwner } = createRequire(import.meta.url)("./figma/lib/port-owner.js");
 
 // ==========================================================================
 // ONE physical copy of the server/plugin, ~/.mokido/mcp, and every MCP config
@@ -1144,6 +1145,16 @@ function reportRunningServer(result, expectedVersion) {
   }
 }
 
+/** Says who holds the bridge port when it is not Mokido. Returns the probe result. */
+async function reportPort(port, token) {
+  const who = await probePort(port, token);
+  if (who === "stranger" || who === "silent") {
+    console.log(`[!] ${describeOwner(port, who, await portOwner(port))}`);
+    console.log("    The plugin cannot connect until the port is free: close that program or change its port.");
+  }
+  return who;
+}
+
 const USAGE = `Usage: npx mokido [options]        (from a clone: node install.mjs [options])
 
   (no options)      install the server and the plugin, register them in the MCP clients found
@@ -1195,6 +1206,10 @@ async function main() {
 
   if (args.doctor) {
     runDoctor();
+    const port = Number(process.env.FIGMA_BRIDGE_PORT) || 8765;
+    const who = await reportPort(port, savedBridgeToken());
+    if (who === "none") console.log(`[✓] Port ${port} is free (the server takes it when an AI client starts it)`);
+    if (who === "mokido") console.log(`[✓] Port ${port} is held by a Mokido server`);
     return;
   }
   if (args.uninstall) {
@@ -1208,10 +1223,15 @@ async function main() {
 
   checkNodeVersion();
   installOrUpdate({ token: args.token, isUpdate: args.update });
-  const tokenFile = path.join(os.homedir(), ".mokido", "bridge_token.txt");
-  const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf-8").trim() : "";
+  const token = savedBridgeToken();
   const expectedVersion = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf-8")).version;
   reportRunningServer(await checkRunningServer({ token, expectedVersion, expectedCodeHash: computeCodeHash(path.join(__dirname, "figma")) }), expectedVersion);
+  await reportPort(8765, token);
+}
+
+function savedBridgeToken() {
+  const tokenFile = path.join(os.homedir(), ".mokido", "bridge_token.txt");
+  return fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf-8").trim() : "";
 }
 
 /** Is this file the script Node was started with? npm on macOS and Linux
