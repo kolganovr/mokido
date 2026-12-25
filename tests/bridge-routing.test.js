@@ -76,6 +76,7 @@ async function routing() {
   check("master, no plugin: error", none.err && none.ok === false, none);
   check("master, no plugin: code NO_CONNECTED_CLIENTS", none.code === "NO_CONNECTED_CLIENTS", none);
   check("master, no plugin: text tells to open Figma desktop", /No Figma plugin is connected to the bridge\. Ask the user to open Figma DESKTOP/.test(none.error || ""), none.error);
+  check("master, no plugin: says it once, without \"did not answer\"", !/did not answer/.test(none.error || "") && (none.error.match(/Ask the user to open Figma DESKTOP/g) || []).length === 1, none.error);
   const noneList = await targets(m);
   check("list_targets, no plugin: empty + hint", noneList.ok === true && noneList.targets.length === 0 && /No Figma file is connected/.test(noneList.hint || ""), noneList);
 
@@ -276,7 +277,8 @@ async function failover() {
   r = await exec(p);
   check("first call after master died: error", r.err && r.ok === false, r);
   check("first call after master died: code BRIDGE_OFFLINE", r.code === "BRIDGE_OFFLINE", r);
-  check("first call after master died: text says port is taken over", (r.error || "").startsWith("The bridge instance that owned :8765 is no longer running. This server is taking the port over — retry the call."), r.error);
+  check("first call after master died: text says port is taken over", (r.error || "").startsWith(`The bridge instance that owned :${p.port} is no longer running. This server is taking the port over.`), r.error);
+  check("first call after master died: the hint is to retry, the plugin is not blamed", /HINT: retry/.test(r.error) && !/8765|did not answer|Ask the user/.test(r.error), r.error);
 
   await waitFor(async () => { try { return (await bridgeStatus(p)).pid === p.child.pid; } catch (e) { return false; } }, 1500, "old proxy owns the port right after the failed call (not via watchdog)");
   check("old proxy answers /status on the bridge port as master", (await bridgeStatus(p)).pid === p.child.pid, null);

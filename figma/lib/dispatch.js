@@ -194,7 +194,7 @@ async function sendCommandToPlugin(payload, timeoutMs = 45000, options = {}) {
   });
 }
 
-// One hop to the process that owns :8765 (see tryBecomeMaster). A zombie
+// One hop to the process that owns the bridge port (see tryBecomeMaster). A zombie
 // master (still bound but wedged — stale after `install.mjs --update`, or a
 // crashed event loop) never refuses the connection, it just hangs. The old
 // guard capped EVERY proxied call at 10s, which also killed healthy long
@@ -292,16 +292,15 @@ async function proxyToMaster(pathname, { method = "GET", body, timeoutMs = 45000
     if (err && (err.code === "PORT_TAKEN" || err.code === "BRIDGE_TOKEN_REQUIRED")) throw err;
     const taken = fromMaster ? null : await portTakenError(BRIDGE_PORT, BRIDGE_TOKEN, answered);
     if (taken) throw taken;
-    // The owner of :8765 is gone, or alive but wedged — claim the port
+    // The owner of the port is gone, or alive but wedged — claim the port
     // ourselves so the NEXT call succeeds instead of failing forever.
     const cause = err && err.cause ? err.cause.code : null;
     const aborted = err && err.name === "AbortError";
     if (zombie || cause === "ECONNREFUSED" || cause === "ECONNRESET" || /fetch failed/i.test(err.message || "")) {
       tryBecomeMaster();
       const wrapped = new Error(
-        zombie
-          ? "The bridge instance that owned :8765 stopped responding. This server is taking the port over — retry the call."
-          : "The bridge instance that owned :8765 is no longer running. This server is taking the port over — retry the call."
+        `The bridge instance that owned :${BRIDGE_PORT} ${zombie ? "stopped responding" : "is no longer running"}. This server is taking the port over. ` +
+        "HINT: retry the call in a few seconds, the plugin reconnects by itself."
       );
       wrapped.code = "BRIDGE_OFFLINE";
       throw wrapped;

@@ -54,6 +54,7 @@ function normString(s) {
     .replace(/ws_[a-z0-9]+/g, "<ws_id>")
     .replace(/127\.0\.0\.1:188\d\d/g, "127.0.0.1:<port>")
     .replace(/\b188\d\d\b/g, "<port>")
+    .replace(/\bowned :\d+/g, "owned :<port>")
     .replace(/\b\d+s ago\b/g, "<N>s ago");
 }
 function norm(v, key) {

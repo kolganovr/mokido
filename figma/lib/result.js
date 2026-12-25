@@ -137,7 +137,7 @@ function buildErrorEnvelope(error) {
   if (details.checkpoint_id) {
     details.note = "The script stopped halfway; these changes are still on the canvas. Finish them by id, or figma_rollback this checkpoint_id before running the script again.";
   }
-  return { ok: false, code, error: withServerHint(rawMessage), ...details };
+  return { ok: false, code, error: withServerHint(rawMessage, code), ...details };
 }
 
 // Catches a SyntaxError in the agent's code BEFORE it is queued for the plugin:

@@ -35,9 +35,12 @@ function classifyServerCode(message) {
   return null;
 }
 
-function withServerHint(message) {
+// `code`: what the error already knows about itself. "No plugin is connected" says what to do in its
+// own text, and the plugin that "did not answer" has nothing to do with it.
+function withServerHint(message, code) {
   if (/\bHINT:/.test(message)) return message; // plugin already explained it
   for (const rule of SERVER_ERROR_HINTS) {
+    if (rule.code === "BRIDGE_OFFLINE" && code === "NO_CONNECTED_CLIENTS") continue;
     if (rule.test.test(message)) return message + "\n\nHINT: " + rule.hint;
   }
   return message;
