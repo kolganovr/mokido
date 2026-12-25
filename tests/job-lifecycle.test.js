@@ -711,7 +711,18 @@ function blockUnits() {
   check("block is the FIRST content item, type text, original items follow", a1.content.length === 3 && a1.content[0].type === "text" && JSON.parse(a1.content[0].text).late_result.job_id === base.job_id && a1.content[1].text.length === 100 && a1.content[2].type === "image", a1.content.map((c) => c.type));
   state.lateInbox.push({ ...base });
   const e1 = late.attachLate({ isError: true, content: [{ type: "text", text: "{}" }] }, "figma_execute_code", {}, () => null);
-  check("an error reply carries the block too, isError kept", e1.isError === true && hasLate(e1) && e1.content.length === 2);
+  check("an error reply carries the block too, isError kept", e1.isError === true && hasLate(e1) && e1.content.length === 1);
+  console.log("== T-152: one JSON per reply ==");
+  const one = (text, images) => { state.lateInbox.push({ ...base }); return late.attachLate({ content: [{ type: "text", text }, ...(images || [])] }, "figma_execute_code", {}, () => null); };
+  const o1 = one('{"ok":true,"result":{"a":1}}', [{ type: "image", data: "AAAA", mimeType: "image/png" }]);
+  check("JSON answer: one text item, both parts readable, late_result first, image kept", o1.content.length === 2 && o1.content[1].type === "image" && J(o1).result.a === 1 && J(o1).late_result.job_id === base.job_id && Object.keys(J(o1))[0] === "late_result", o1.content);
+  const o2 = one('{\n  "ok": true,\n  "s": "}{\\"$&"\n}');
+  check("pretty JSON with braces, quotes and $& in a string survives", J(o2).s === '}{"$&' && J(o2).late_result.job_id === base.job_id, o2.content);
+  for (const t of ["[1,2]", "plain text", "", "null", '{"broken":', '{"late_result":1}']) {
+    const x = one(t);
+    check("not a mergeable object, separate block: " + JSON.stringify(t), x.content.length === 2 && J(x).late_result.job_id === base.job_id && x.content[1].text === t, x.content);
+  }
+
   for (const t of ["get_file", "get_me", "post_comment", "figma_list_targets", "no_such_tool"]) {
     state.lateInbox.push({ ...base });
     const r = late.attachLate(mainText(10), t, {}, () => null);
@@ -821,8 +832,8 @@ async function liveTools() {
     await sleep(1200); // the plugin answers at ~1700 ms
     const next = await M.tool("figma_get_selection", {});
     const blk = J(next);
-    check("M1: the next call to the plugin carries late_result FIRST, with the created id", blk.late_result && blk.late_result.job_id === jid && blk.late_result.status === "done" && blk.late_result.was === "stalled" && blk.late_result.created[0] === "1:1" && blk.late_result.created_count === 3 && blk.late_result.checkpoint_id === "cp_1" && blk.late_result.description === "build" && bl(next.content[0].text) <= 300, next.content[0].text);
-    check("M1: the call's own answer follows the block", next.content.length >= 2 && !/late_result/.test(next.content[1].text), next.content.map((c) => c.text));
+    check("M1: the next call to the plugin carries late_result FIRST, with the created id", blk.late_result && blk.late_result.job_id === jid && blk.late_result.status === "done" && blk.late_result.was === "stalled" && blk.late_result.created[0] === "1:1" && blk.late_result.created_count === 3 && blk.late_result.checkpoint_id === "cp_1" && blk.late_result.description === "build" && bl(JSON.stringify({ late_result: blk.late_result })) <= 300, next.content[0].text);
+    check("M1: the call's own answer is in the same JSON", next.content.length === 1 && Object.keys(blk)[0] === "late_result" && Object.keys(blk).length > 1 && blk.ok !== undefined, next.content.map((c) => c.text));
     const next2 = await M.tool("figma_get_selection", {});
     check("M1: the call after that carries no block", !hasLate(next2), next2);
     const full = await M.tool("figma_job_status", { job_id: jid, wait_ms: 0 });

@@ -1,10 +1,11 @@
 const { ORIGIN_ID } = require("./config");
 const { state } = require("./state");
-const { byteLength } = require("./shrink");
+const { byteLength, mergeNote } = require("./shrink");
 
 // Late results and figma_job_status edge cases (ADR-002, T-075, T-008).
 // A job that finished after nobody was waiting any more is handed to the model as a
-// first text block `late_result` in the next reply of the process that started it.
+// `late_result` in the next reply of the process that started it: the first key of the
+// answer's own JSON, or a first text block when the answer is not a JSON object.
 // The router wrapper calls attachLate(); everything else lives here so router.js
 // stays small. Leaf module: config, state and shrink only.
 
@@ -100,7 +101,7 @@ function nextLate(exceptId, takeLate) {
   return state.isBridgeMaster ? takeLate(ORIGIN_ID, exceptId) : null;
 }
 
-// The router wrapper: puts the block FIRST in content (errors too). Never throws:
+// The router wrapper: puts the block FIRST in the reply (errors too). Never throws:
 // a broken block must not cost the model its real answer.
 function attachLate(result, name, args, takeLate) {
   try {
@@ -108,7 +109,8 @@ function attachLate(result, name, args, takeLate) {
     const exceptId = name === "figma_job_status" && args ? args.job_id : undefined;
     const d = nextLate(exceptId, takeLate);
     if (!d) return result;
-    return { ...result, content: [{ type: "text", text: lateBlock(d, textBytes(result)) }, ...result.content] };
+    const block = lateBlock(d, textBytes(result));
+    return mergeNote(result, block) || { ...result, content: [{ type: "text", text: block }, ...result.content] };
   } catch (e) {
     return result;
   }

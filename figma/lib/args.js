@@ -10,6 +10,7 @@
 // dropped with a note in the reply that names the argument to use.
 // ------------------------------------------------------------------
 const { TOOLS } = require("./tools");
+const { mergeNote } = require("./shrink");
 
 // real name -> names models reach for. Only applied when the tool declares
 // the real name and the call did not pass it.
@@ -106,6 +107,8 @@ function normalizeToolArgs(name, args) {
 // The reply plus one text part naming what was ignored (nothing when all is well).
 function withArgNotes(reply, notes) {
   if (!notes || !notes.length || !reply || !Array.isArray(reply.content)) return reply;
+  const merged = mergeNote(reply, JSON.stringify({ ignored_args: notes.join(" ") }), true);
+  if (merged) return merged;
   return Object.assign({}, reply, { content: reply.content.concat([{ type: "text", text: "ignored_args: " + notes.join(" ") }]) });
 }
 

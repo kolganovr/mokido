@@ -295,4 +295,23 @@ function shrinkToBudget(value, maxBytes, opts = {}) {
   return { value: cutToBytes(full, maxBytes) + "…", truncated: { from: fullBytes, to: maxBytes }, next: null };
 }
 
-module.exports = { fitLines, byteLength, cutToBytes, shrinkToBudget };
+// One JSON per reply (T-152): scripts read a tool reply with one JSON.parse, so a note
+// goes inside the answer's own object, not in a text block next to it. `json` is the
+// note as `{"key":value}`. The answer's text is kept byte for byte. null when the
+// answer is not a JSON object: the caller then adds a separate block.
+function mergeNote(result, json, atEnd) {
+  const first = result.content[0];
+  if (!first || first.type !== "text") return null;
+  const text = String(first.text).trim();
+  let main = null;
+  try { main = JSON.parse(text); } catch (e) { return null; }
+  if (!main || typeof main !== "object" || Array.isArray(main)) return null;
+  const note = json.slice(1, -1);
+  if (Object.keys(JSON.parse(json)).some((k) => k in main)) return null;
+  const body = text.slice(1, -1);
+  const merged = !Object.keys(main).length ? json
+    : atEnd ? "{" + body.trimEnd() + "," + note + "}" : "{" + note + "," + body.trimStart() + "}";
+  return { ...result, content: [{ ...first, text: merged }, ...result.content.slice(1)] };
+}
+
+module.exports = { fitLines, byteLength, cutToBytes, shrinkToBudget, mergeNote };

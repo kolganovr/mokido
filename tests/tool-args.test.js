@@ -66,6 +66,7 @@ const props = (name) => (TOOLS.find(t => t.name === name) || { inputSchema: {} }
     const r = await handleCallTool("figma_execute_code", { code: "const = ;", offset: 3 });
     const text = r.content.map(p => p.text || "").join("\n");
     check("reply still reports the syntax error", /SCRIPT_SYNTAX_ERROR/.test(text), text);
+    check("the note is inside the same JSON (T-152)", r.content.length === 1 && /offset/.test(JSON.parse(r.content[0].text).ignored_args || ""), r.content);
     check("reply names the ignored offset", /ignored_args/.test(text) && /offset/.test(text), text);
   }
 

@@ -399,7 +399,7 @@ async function routeTool(name, args = {}) {
 }
 
 // The one entry point: the routed answer plus, when a job finished after nobody was
-// waiting, the late_result block as its first content item (see late.js).
+// waiting, late_result first in the reply (see late.js).
 // Argument names are normalized first (T-166): aliases mapped, unknown ones named in the reply.
 async function handleCallTool(name, args = {}) {
   const norm = normalizeToolArgs(name, args || {});
