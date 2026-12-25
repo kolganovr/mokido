@@ -1,3 +1,5 @@
+const { hiddenWrite } = require("./writes");
+
 const SLOW_CALL_HINT = "Slow call: if it searched the whole page (findAll / find without root), scope it to a section next time.";
 
 // ------------------------------------------------------------------
@@ -102,7 +104,7 @@ function classifyScript(code, response) {
   if (response && ((Array.isArray(response.created) && response.created.length) ||
                    (Array.isArray(response.modified) && response.modified.length))) return "write";
   if (CANVAS_WRITE_RE.test(code)) return "write";
-  if (requireMayWrite(code)) return "write";
+  if (requireMayWrite(code) || writesIndirectly(code)) return "write";
   const touchesNodes = NODE_READ_RE.test(code);
   // lastResult is plain data: `.children` on it is not a node read.
   if (STASH_RE.test(code) && !/getNodeById(Async)?\s*\(|currentPage\b/.test(code)) return "stash";
@@ -112,7 +114,7 @@ function classifyScript(code, response) {
 
 // Writes CANVAS_WRITE_RE does not list: more bridge calls, Object.assign on a node, component
 // property / variable methods, rarer node properties, bracket access, aliased bridge or figma.
-// Separate on purpose: CANVAS_WRITE_RE also drives the read guard and the after-write re-read.
+// Over-cautious on purpose, for mayWrite() only; classifyScript() asks writes.js.
 const MORE_WRITE_PROPS = [
   "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeCap", "strokeJoin", "strokeMiterLimit",
   "dashPattern", "strokesIncludedInLayout", "cornerSmoothing", "layoutGrids", "gridStyleId", "guides", "arcData", "pointCount",
@@ -120,16 +122,47 @@ const MORE_WRITE_PROPS = [
   "paragraphSpacing", "paragraphIndent", "listSpacing", "leadingTrim", "textTruncation", "maxLines", "hyperlink", "autoRename",
   "backgrounds", "overflowDirection", "numberOfFixedChildren", "annotations", "sectionContentsHidden", "devStatus", "isExposedInstance",
   "componentPropertyReferences", "paints", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "connectorStart",
-  "connectorEnd", "flowStartingPoints", "overlayPositionType", "overlayBackground", "overlayBackgroundInteraction"
+  "connectorEnd", "flowStartingPoints", "overlayPositionType", "overlayBackground", "overlayBackgroundInteraction",
+  // the rest of what @figma/plugin-typings 1.143 does not mark readonly
+  "maskType", "backgroundStyleId", "gridRowSizes", "gridColumnSizes", "gridAutoTracks", "gridItemsPositioning", "gridRowSpan", "gridColumnSpan",
+  "gridChildHorizontalAlign", "gridChildVerticalAlign", "variableWidthStrokeProperties", "complexStrokeProperties", "descriptionMarkdown",
+  "documentationLinks", "textWrapStyle", "hangingPunctuation", "hangingList", "textDecorationStyle", "textDecorationOffset",
+  "textDecorationThickness", "textDecorationColor", "textDecorationSkipInk", "explicitVariableModes", "scaleFactor", "authorVisible",
+  "isWideWidth", "code", "connectorLineType", "connectorStartStrokeCap", "connectorEndStrokeCap", "hiddenFromPublishing", "scopes",
+  "isSkippedSlide", "stuckTo", "scene3d", "transform3d", "transformOrigin", "center", "zoom"
 ];
+const MORE_WRITE_CALLS = "\\.(add|edit|delete|create|rename|remove)[A-Z]\\w*\\s*\\(|" +
+  "\\.(moveLocal\\w+After|transformGroup|moveNodesToCoord|smartResize|applyAnimationStyle|applyManualKeyframeTrack|lockAspectRatio|unlockAspectRatio|" +
+  "appendChildAt|reorderRows|reorderColumns|outlineStroke|clearExplicitVariableModeForCollection|resetSlot|insertRow|insertColumn|moveRow|moveColumn|" +
+  "resizeRow|resizeColumn|cloneWidget|extendLibraryCollectionByKeyAsync|triggerUndo)\\s*\\(";
 const EXTRA_WRITE_RE = new RegExp(
   "bridge\\s*\\.\\s*(fromHtml|rollback|store\\s*\\.\\s*set)\\s*\\(|" +
   "=\\s*(bridge|figma)\\s*(?:[;,\\n}]|$)|\\b(bridge|figma)\\s*\\[|bridge\\s*\\.\\s*state\\s*\\.\\s*\\w+\\s*\\(|" +
   "\\bObject\\s*\\.\\s*assign\\s*\\((?!\\s*[{[])|" +
-  "\\.(add|edit|delete|create|rename|remove)[A-Z]\\w*\\s*\\(|" +
+  MORE_WRITE_CALLS + "|" +
   "\\.(" + MORE_WRITE_PROPS.join("|") + ")\\s*[-+*/]?=(?!=)|" +
   "\\.(" + WRITE_PROPS.join("|") + ")\\s*([*/]=|\\+\\+|--)"
 );
+
+const NODE_PROPS = new Set(WRITE_PROPS.concat(MORE_WRITE_PROPS));
+const LISTED_EXTRA_RE = new RegExp(
+  "bridge\\s*\\.\\s*(fromHtml|rollback|store\\s*\\.\\s*set)\\s*\\(|\\b(bridge|figma)\\s*\\[|bridge\\s*\\.\\s*state\\s*\\.\\s*\\w+\\s*\\(|" + MORE_WRITE_CALLS
+);
+const listedWrite = (text) => CANVAS_WRITE_RE.test(text) || LISTED_EXTRA_RE.test(text);
+const OWNER_WRITES = { Object: /^(assign|definePropert(y|ies)|setPrototypeOf)$/, Reflect: /^(set|apply|defineProperty)$/ };
+
+// Writes that only show when the script is read token by token (see writes.js).
+let lastSeen = { code: null, writes: false }; // the guards and the reply ask about the same script
+function writesIndirectly(code) {
+  if (lastSeen.code !== code) {
+    lastSeen = { code, writes: hiddenWrite(code, {
+      nodeProps: NODE_PROPS,
+      listed: listedWrite,
+      methods: (owner, name) => OWNER_WRITES[owner] ? OWNER_WRITES[owner].test(name) : listedWrite((owner === "node" ? "" : owner) + "." + name + "(")
+    }) };
+  }
+  return lastSeen.writes;
+}
 
 // node[key] = value; filling a map or array declared in the script itself is not a write.
 function computedWrite(code) {
@@ -149,7 +182,7 @@ function computedWrite(code) {
 // an undo step for it, so in doubt the answer is true.
 function mayWrite(code) {
   if (typeof code !== "string") return true;
-  return EXTRA_WRITE_RE.test(code) || CANVAS_WRITE_RE.test(code) || requireMayWrite(code) || computedWrite(code);
+  return EXTRA_WRITE_RE.test(code) || CANVAS_WRITE_RE.test(code) || requireMayWrite(code) || computedWrite(code) || writesIndirectly(code);
 }
 
 // After a write the agent spends a turn re-reading what it changed (every T1

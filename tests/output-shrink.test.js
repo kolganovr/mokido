@@ -191,7 +191,7 @@ return cb.map(c => c.componentProperties);`;
     "bridge.rollback('last');", "return await bridge.fromHtml('<p>x</p>', {});", "bridge.state.restyle(n);",
     ...["replaceWithInstance", "setProps", "setText", "shift", "moveInto", "fitSection", "componentize", "setReaction", "openOverlay", "closeOverlay", "setPosition", "define", "snapshot", "checkpoint", "remove"].map(m => "await bridge." + m + "('1:2', {});")];
   check("mayWrite: direct edits, bridge macros and doubtful scripts", writeMarks.every(c => srv.mayWrite(c) === true), writeMarks.filter(c => !srv.mayWrite(c)));
-  check("mayWrite: does not change what classifyScript calls a write", srv.classifyScript("const n = figma.getNodeById('1:2'); Object.assign(n, { x: 1 });") === "read");
+  check("classify: an edit through Object.assign is a write, the script has to run", srv.classifyScript("const n = figma.getNodeById('1:2'); Object.assign(n, { x: 1 });") === "write");
   const t0 = Date.now();
   srv.mayWrite("const s = '" + "aZ9$".repeat(100000) + "[x]'; return s;");
   check("mayWrite: a 400 KB literal stays fast", Date.now() - t0 < 1500, Date.now() - t0);
