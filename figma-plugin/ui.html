@@ -2544,7 +2544,7 @@ var Moki = (function () {
       ui.workDesc = data.description || msgType;
       const isCapture = msgType === 'SCREENSHOT'; // EXECUTE with capture: true is a write first
       model.active.set(data.id, {
-        desc: data.description || msgType, kind: msgType, isCapture, writes: data.writes === true || msgType === 'SET_VARIABLES_MODE', blocked: model.paused && !!MK.PAUSABLE[msgType],
+        desc: data.description || msgType, kind: msgType, isCapture, writes: (data.writes === true && data.layers !== false) || msgType === 'SET_VARIABLES_MODE', blocked: model.paused && !!MK.PAUSABLE[msgType],
         startedAt: Date.now(), lastProgressAt: 0, step: 0, of: 0, note: ''
       });
       render();

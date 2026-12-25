@@ -96,6 +96,16 @@ function withVariables(s, node, bound) {
     const undone = await s.undo();
     check("\"last\" still works after " + name, undone.success && a.x !== 60, JSON.stringify(undone) + " " + a.x);
   }
+  { // Selecting a layer that sits at 0,0 over another one is no reason to move it: the journal would not know.
+    for (const [name, opts, moves] of [["selects", { writes: true, layers: false }, false], ["writes", { writes: true }, true]]) {
+      const s = await session();
+      const a = s.add("FRAME", { name: "A", x: 0, y: 0, width: 100, height: 100 });
+      const b = s.add("FRAME", { name: "B", x: 500, y: 0, width: 100, height: 100 });
+      await s.run(`${get(b)}.x = 600`, { writes: true });
+      await s.run(`figma.currentPage.selection = [${get(a)}]`, opts);
+      check("a script that only " + name + (moves ? " still gets its layer placed" : " leaves the layer where it is"), moves ? a.x !== 0 || a.y !== 0 : a.x === 0 && a.y === 0, a.x + "," + a.y);
+    }
+  }
   { // It failed after an edit the journal cannot see: nobody knows that, so the undo of the write before it has to say so.
     const { s, a, b } = await setup();
     const failed = await s.run(`const k = "y"; ${get(b)}[k] = 99; throw new Error("late")`, { writes: true });

@@ -6187,8 +6187,8 @@ async function onExecute(msg) {
 
     const selection = figma.currentPage.selection;
     const journaled = cpResult.created.concat(cpResult.modified);
-    // Placement moves nodes: a read must not trigger it.
-    if (smartPlacementEnabled && (writes !== false || journaled.length > 0)) {
+    // Placement moves nodes: a read, or a script that only selects or zooms, must not trigger it.
+    if (smartPlacementEnabled && ((writes !== false && layers !== false) || journaled.length > 0)) {
       for (const selNode of selection) {
         if (selNode.parent === figma.currentPage && selNode.x === 0 && selNode.y === 0) {
           autoPositionIfColliding(selNode, 80);
