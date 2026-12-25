@@ -86,6 +86,7 @@ function withVariables(s, node, bound) {
     check("undo goes back to the gap and stops there", one.success && at === 50 && !two.success && a.x === 50, at + " " + a.x + " " + JSON.stringify(two));
   }
   for (const [name, script, opts] of [
+    ["a script that only selects", (a) => `figma.currentPage.selection = [${get(a)}]`, { writes: true, layers: false }],
     ["a read", (a) => `return ${get(a)}.x`, { writes: false }],
     ["a script that failed before it changed anything", () => `throw new Error("early")`, { writes: true }],
     ["a script that journals by itself", (a) => `const cp = bridge.checkpoint("own"); ${get(a)}.x = 60; cp.commit()`, { writes: true }]

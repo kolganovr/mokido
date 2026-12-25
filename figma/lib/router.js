@@ -10,7 +10,7 @@ const { listTargets, sendCommandToPlugin, proxyToMaster } = require("./dispatch"
 const { budgetOptions, similarHint } = require("./budget");
 const { collectImages, renderPluginResponse, captureOptions, buildErrorEnvelope, checkAgentSyntax, applyLineOffset, jsonResult, applyTokenBudget, budgetBytesFromTokens } = require("./result");
 const { buildInspectCode } = require("./inspect-code");
-const { SLOW_CALL_HINT, rewriteComponentize, fontLoadLint, mayWrite } = require("./classify");
+const { SLOW_CALL_HINT, rewriteComponentize, fontLoadLint, mayWrite, mayEditLayers } = require("./classify");
 const { OVERLAY_LINKED, linkedOverlay, unlinkCheckpoint, callFile, OVERLAY_HEADER_RE, OVERLAY_HEADER_DONE } = require("./overlay");
 const { macroGuard, readGuard, guardRefusal, resetReadStreak } = require("./guards");
 const { postWrite } = require("./post-write");
@@ -60,6 +60,7 @@ async function routeTool(name, args = {}) {
           code: withFontMemo(shieldParams(code)),
           description: desc,
           writes: mayWrite(code),
+          ...(mayEditLayers(code) || !mayWrite(code) ? {} : { layers: false }), // a selection, a zoom, a stored note
           capture: capture,
           capture_node_ids: normalizedCaptureIds ? normalizedCaptureIds.split(",") : null,
           diff: false, // H5: see DIFF_OFF_NOTE

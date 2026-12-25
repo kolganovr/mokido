@@ -2,7 +2,7 @@
 // Run: node tests/hidden-writes.test.js
 // Every form is first executed on a recording node, so the list itself is checked: a "write" must
 // really change the node, a "read" must not. Then the read guard is asked, as on the second read in a row.
-const { classifyScript, mayWrite } = require("../figma/lib/classify.js");
+const { classifyScript, mayWrite, mayEditLayers } = require("../figma/lib/classify.js");
 const guards = require("../figma/lib/guards.js");
 
 let failures = 0, passes = 0;
@@ -63,6 +63,15 @@ const WRITES = {
   "a call that is not in the short list": N + `n.lockAspectRatio()`,
   "write inside a template literal": N + "const s = `${n[\"x\"] = 5}`",
   "write after a regular expression": N + `const re = /["'\`]/; const k = "x"; if (re.test("a") === false) n[k] = 5`,
+  "for (n of list), n declared before": F + `const k = "x"; let c; for (c of f.children) c[k] = 1`,
+  "[n] = list, n declared before": F + `let c; [c] = f.children; Object.assign(c, { x: 1 })`,
+  "({ a: n } = map), n declared before": N + `const k = "x"; let c; ({ a: c } = { a: n }); c[k] = 1`,
+  "a node put in by Object.assign": N + `const box = {}; Object.assign(box, { target: n }); const k = "x"; box.target[k] = 1`,
+  "a node put in by Object.defineProperty": N + `const box = {}; Object.defineProperty(box, "target", { value: n }); const k = "x"; box.target[k] = 1`,
+  "reduce that hands the node on": F + `const k = "x"; f.children.reduce((prev, cur) => { if (prev) prev[k] = 1; return cur; }, null)`,
+  "Object?.[\"assign\"]": N + `Object?.["assign"](n, { x: 1 })`,
+  "assignment in the other branch": N + `const k = "x"; let b; const t = n.visible ? n : b = {}; t[k] = 1`,
+  "write between two regular expressions": N + `if (!n) { return; } /'/.test(n.name); const k = "x"; n[k] = 1; /'/.test(n.name)`,
   "write next to a map being filled": F + `const out = {}; const k = "x"; for (const c of f.children) { out[c.id] = c.name; c[k] = 0; }`
 };
 const READS = {
@@ -102,6 +111,11 @@ const READS = {
   "own counter function": F + `const add = (m, k) => m[k] = (m[k] || 0) + 1; const types = {}, names = {}; for (const c of f.children) { add(types, c.type); add(names, c.name); } return { types, names }`,
   "reduce with a comma": F + `const sort = m => Object.entries(m); return sort(f.children.reduce((m, c) => (m[c.id] = 1, m), {}))`,
   "a mark on an entry of its own": F + `const e = f.children.map(c => ({ id: c.id })); for (const r of e) r.total = 1; return e`,
+  "a note that may be kept": F + `const again = true; bridge.state.sizes = again ? {} : bridge.state.sizes; for (const c of f.children) bridge.state.sizes[c.id] = c.width; return 1`,
+  "two notes made of each other": `bridge.state.a = bridge.state.b || {}; bridge.state.b = bridge.state.a || {}; bridge.state.a[figma.currentPage.id] = 1; return figma.currentPage.x`,
+  "a regular expression after a block": F + `const out = []; for (const c of f.children) { if (!c.visible) { continue; } /^\\d+/.test(c.name) || out.push(c.id); } return out`,
+  "division after an object": N + `const o = { a: n.x }; return { a: 1 }.a / 2 + o.a / 2`,
+  "Object.assign into an own map": N + `const out = { a: {} }; Object.assign(out, { x: n.x }); out.a[n.id] = n.y; return out`,
   "division and regular expressions": N + `return [n.width / 2, /[a-z]=1/.test(n.name), n.x / n.y / 2]`
 };
 
@@ -152,6 +166,21 @@ for (const [name, code] of Object.entries(READS)) {
   check("a read: " + name, ok, classifyScript(code));
 }
 console.log(`writes that run: ${ran} of ${Object.keys(WRITES).length}; reads seen as reads: ${seen} of ${Object.keys(READS).length}`);
+
+for (const code of ['const setText = bridge.setText; await setText(n, "New")', "let go; go = bridge.shift; await go(n, 1, 2)", "await Promise.all(list.map(bridge.setText))"]) {
+  check("a bridge call under another name is run: " + code, classifyScript(N + code) === "write" && mayWrite(N + code));
+}
+check("...a reading call is not a write", classifyScript(N + "const look = bridge.inspect; return look(n.x)") !== "write");
+for (const [code, layers] of [
+  ["figma.currentPage.selection = [n]; figma.viewport.scrollAndZoomIntoView([n])", false],
+  ["figma.viewport.zoom = 0.5", false],
+  ["await figma.setCurrentPageAsync(p)", false],
+  ['await bridge.store.set("a", 1)', false],
+  ["figma.currentPage.selection = [n]; n.x = 5", true],
+  ['figma.viewport.zoom = 1; const k = "x"; n[k] = 5', true],
+  ["figma.currentPage.selection[0].remove()", true],
+  ["figma.currentPage.selection = [figma.createFrame()]", true]
+]) check((layers ? "edits a layer: " : "edits no layer: ") + code, mayWrite(N + code) && mayEditLayers(N + code) === layers);
 
 { // Doubt means "run it".
   const odd = N + `n.#x = 1`;

@@ -185,6 +185,20 @@ function mayWrite(code) {
   return EXTRA_WRITE_RE.test(code) || CANVAS_WRITE_RE.test(code) || requireMayWrite(code) || computedWrite(code) || writesIndirectly(code);
 }
 
+// What a script does to the view or to notes in the file leaves no layer to undo.
+const NOT_LAYERS = [
+  [/\bfigma\s*\.\s*currentPage\s*(?:\.\s*selection\s*)?=(?![=>])/g, "void "],
+  [/\bfigma\s*\.\s*viewport\s*\.\s*(?:center|zoom)\s*=(?![=>])/g, "void "],
+  [/\bfigma\s*\.\s*(?:viewport\s*\.\s*scrollAndZoomIntoView|setCurrentPageAsync)\s*\(/g, "void ("],
+  [/\bbridge\s*\.\s*(?:store\s*\.\s*set|define)\s*\(/g, "void ("]
+];
+// The `layers: false` flag of an EXECUTE command: when the script writes, but surely to no layer, so
+// that undo of the step before it is not refused.
+function mayEditLayers(code) {
+  if (typeof code !== "string") return true;
+  return mayWrite(NOT_LAYERS.reduce((text, [re, put]) => text.replace(re, put), code));
+}
+
 // After a write the agent spends a turn re-reading what it changed (every T1
 // run in bench 15.10 ended with an inspect props/compare of the same ids).
 // Answer that read in the write's own reply: one outline line per node the
@@ -329,4 +343,4 @@ function fontLoadLint(code) {
   return typeof code === "string" && FONT_CALL_RE.test(code) && !TEXT_EDIT_RE.test(code) ? FONT_LOAD_NOTE : null;
 }
 
-module.exports = { fontLoadLint, FONT_LOAD_NOTE, SLOW_CALL_HINT, NODE_READ_RE, WHAT_YOU_GET, CAPS_NOTE, classifyScript, mayWrite, AFTER_WRITE_MAX_IDS, AFTER_WRITE_BYTES, AFTER_WRITE_DEEP_IDS, resultIds, suggestInspect, RUN_ANYWAY_RE, pageWideScan, PAGE_SCAN_NOTE, rewriteComponentize };
+module.exports = { fontLoadLint, FONT_LOAD_NOTE, SLOW_CALL_HINT, NODE_READ_RE, WHAT_YOU_GET, CAPS_NOTE, classifyScript, mayWrite, mayEditLayers, AFTER_WRITE_MAX_IDS, AFTER_WRITE_BYTES, AFTER_WRITE_DEEP_IDS, resultIds, suggestInspect, RUN_ANYWAY_RE, pageWideScan, PAGE_SCAN_NOTE, rewriteComponentize };

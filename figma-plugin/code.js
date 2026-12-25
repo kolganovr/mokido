@@ -6101,7 +6101,7 @@ function zoomToNodes(nodeIds) {
 async function onExecute(msg) {
   const {
     id, code, description, capture, scale = 1, max_px, autoZoom = true, startTime,
-    capture_node_ids, diff, writes
+    capture_node_ids, diff, writes, layers
   } = msg;
   const actionLabel = description || "AI Command Execution";
   const execStart = Date.now();
@@ -6196,7 +6196,7 @@ async function onExecute(msg) {
       }
     }
     commitUndoIfWrote(cpResult);
-    if (writes === true) cp.noteGap(); // no flag (an older server): the script may have been a read
+    if (writes === true && layers !== false) cp.noteGap(); // no flag (an older server): the script may have been a read
     if (autoZoom) zoomToNodes(journaled);
 
     let screenshot = null;
@@ -6285,7 +6285,7 @@ async function onExecute(msg) {
     // Whatever was changed before the throw is still on the canvas: rollback-eligible, one undo step.
     const left = cp.commit();
     commitUndoIfWrote(left);
-    if (writes === true) cp.noteGap(true);
+    if (writes === true && layers !== false) cp.noteGap(true);
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}

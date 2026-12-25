@@ -7,132 +7,7 @@
 // Not a parser: tokens, bracket pairs, and what each name was given. A source that cannot be read
 // with certainty counts as a write.
 // ------------------------------------------------------------------
-const WORD_RE = /[\w$\u0080-\uffff]+/y;
-const NUMBER_RE = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/y;
-const PUNCT = [">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??",
-  "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "**"];
-const ASSIGN = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="]);
-const REGEX_AFTER = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "instanceof", "await", "yield"]);
-const NOT_A_VALUE = new Set([...REGEX_AFTER, "if", "while", "for", "const", "let", "var", "function", "switch", "catch", "class", "extends", "break", "continue"]);
-const CLOSER = { "(": ")", "[": "]", "{": "}" };
-
-// -> [{ t: word|str|num|re|punct, v, pair }] or null. A template literal is a string token followed by
-// "(" its expressions ")", so what is inside ${} is looked at too.
-function tokenize(code) {
-  const out = [];
-  const open = [];
-  let i = 0;
-  const push = (t, v) => { out.push({ t, v, pair: -1 }); };
-  const openAt = (v, tpl) => { open.push({ at: out.length, v, tpl }); push("punct", v); };
-  const template = () => { // from inside the text up to "`" or "${"
-    let text = "";
-    while (i < code.length) {
-      if (code[i] === "\\") { text += code[i + 1] || ""; i += 2; }
-      else if (code[i] === "`") { i++; return { text, end: true }; }
-      else if (code[i] === "$" && code[i + 1] === "{") { i += 2; return { text, end: false }; }
-      else text += code[i++];
-    }
-    return null;
-  };
-  while (i < code.length) {
-    const c = code[i];
-    if (/\s/.test(c)) { i++; continue; }
-    if (c === "/" && code[i + 1] === "/") { while (i < code.length && !/[\n\r\u2028\u2029]/.test(code[i])) i++; continue; }
-    if (c === "/" && code[i + 1] === "*") { const e = code.indexOf("*/", i + 2); if (e === -1) return null; i = e + 2; continue; }
-    if (/\d/.test(c) || (c === "." && /\d/.test(code[i + 1] || ""))) {
-      NUMBER_RE.lastIndex = i; i += NUMBER_RE.exec(code)[0].length; push("num", "0"); continue;
-    }
-    WORD_RE.lastIndex = i;
-    const word = WORD_RE.exec(code);
-    if (word) { i += word[0].length; push("word", word[0]); continue; }
-    if (c === "#" || c === "\\" || c === "@") return null; // private fields, escaped names, decorators
-    if (c === "\"" || c === "'") {
-      let v = "";
-      for (i++; code[i] !== c; i++) {
-        if (i >= code.length || code[i] === "\n") return null;
-        if (code[i] === "\\") i++;
-        v += code[i];
-      }
-      i++; push("str", v); continue;
-    }
-    if (c === "`") {
-      i++;
-      const part = template();
-      if (!part) return null;
-      push("str", part.end ? part.text : null);
-      if (!part.end) openAt("(", true);
-      continue;
-    }
-    const p = out[out.length - 1];
-    if (c === "/") {
-      const afterDot = p && isDot(out[out.length - 2]);
-      const divides = p && (p.t === "num" || p.t === "str" || p.t === "re" || (p.t === "word" && (afterDot || !REGEX_AFTER.has(p.v))) ||
-        (p.t === "punct" && (p.v === "]" || p.v === "}" || p.v === "++" || p.v === "--" || (p.v === ")" && !controlParen(out, p.pair)))));
-      if (!divides) {
-        let inClass = false;
-        for (i++; inClass || code[i] !== "/"; i++) {
-          if (i >= code.length || code[i] === "\n") return null;
-          if (code[i] === "\\") i++;
-          else if (code[i] === "[") inClass = true;
-          else if (code[i] === "]") inClass = false;
-        }
-        i++;
-        while (/\w/.test(code[i] || "")) i++;
-        push("re", "/"); continue;
-      }
-    }
-    if (c === "(" || c === "[" || c === "{") { i++; openAt(c, false); continue; }
-    if (c === ")" || c === "]" || c === "}") {
-      const top = open.pop();
-      if (!top || (top.tpl ? c !== "}" : CLOSER[top.v] !== c)) return null;
-      i++;
-      out[top.at].pair = out.length;
-      push("punct", top.tpl ? ")" : c);
-      out[out.length - 1].pair = top.at;
-      if (top.tpl) {
-        const part = template();
-        if (!part) return null;
-        if (!part.end) openAt("(", true);
-      }
-      continue;
-    }
-    const v = PUNCT.find((x) => code.startsWith(x, i) && !(x === "?." && /\d/.test(code[i + 2] || ""))) || c;
-    i += v.length;
-    push("punct", v);
-  }
-  return open.length ? null : out;
-}
-
-const isDot = (tok) => !!tok && tok.t === "punct" && (tok.v === "." || tok.v === "?.");
-const is = (tok, v) => !!tok && tok.t === "punct" && tok.v === v;
-const isWord = (tok, v) => !!tok && tok.t === "word" && (v === undefined || tok.v === v);
-const isName = (tok) => isWord(tok) && !NOT_A_VALUE.has(tok.v);
-const controlParen = (toks, at) => at > 0 && isWord(toks[at - 1]) && /^(if|while|for|with)$/.test(toks[at - 1].v) && !isDot(toks[at - 2]);
-
-// `a?.["x"]?.(1)` and `a["x"](1)` both read as `a.x(1)`; strings, comments and regexes are gone.
-function plainText(toks) {
-  let out = "";
-  for (let i = 0; i < toks.length; i++) {
-    const t = toks[i];
-    if (is(t, "?.")) { if (!is(toks[i + 1], "(") && !is(toks[i + 1], "[")) out += "."; continue; }
-    if (is(t, "[") && isAccess(toks, i) && t.pair === i + 2 && toks[i + 1].t === "str" && /^[\w$]+$/.test(toks[i + 1].v || "")) {
-      out += "." + toks[i + 1].v; i += 2; continue;
-    }
-    if (t.t === "word" && toks[i - 1] && (toks[i - 1].t === "word" || toks[i - 1].t === "num")) out += " ";
-    out += t.t === "str" ? '""' : t.t === "re" ? "/ /" : is(t, ".") ? "." : t.t === "punct" && !/^[()[\]{},;]$/.test(t.v) ? " " + t.v + " " : t.v;
-  }
-  return out;
-}
-
-// Is the "[" at `i` a property access (not a list)?
-function isAccess(toks, i) {
-  const p = toks[i - 1];
-  if (!p) return false;
-  if (is(p, "?.")) return true;
-  if (p.t === "str" || is(p, "]")) return true;
-  if (is(p, ")")) return !controlParen(toks, p.pair);
-  return p.t === "word" && (isDot(toks[i - 2]) || !NOT_A_VALUE.has(p.v));
-}
+const { ASSIGN, tokenize, isDot, is, isWord, isName, controlParen, plainText, isAccess } = require("./tokens");
 
 // The member chain that ends at token `end`: { root, start, steps: [name | null for a computed key | "()"] }.
 function chainBack(toks, end) {
@@ -189,8 +64,8 @@ function analyse(toks) {
   const given = new Map();  // name -> [[from, to] of a value | "node" for anything]
   const give = (name, value) => { if (!given.has(name)) given.set(name, []); given.get(name).push(value); };
   const functions = [];     // { name, params: [name | null], body... }
-  const patternNames = (from, to) => {
-    for (let i = from; i < to; i++) if (isName(toks[i]) && !isDot(toks[i - 1]) && !is(toks[i + 1], ":")) give(toks[i].v, "node");
+  const patternNames = (from, to, set) => { // set: [a[0], b.x] = ... gives nothing to the names a and b
+    for (let i = from; i < to; i++) if (isName(toks[i]) && !(set && (is(toks[i + 1], "[") || isDot(toks[i + 1]))) && !isDot(toks[i - 1]) && !is(toks[i + 1], ":")) give(toks[i].v, "node");
   };
   const addParams = (from, to, name, at) => { // tokens between the parentheses
     const params = [];
@@ -224,6 +99,8 @@ function analyse(toks) {
       }
     } else if (is(t, "=") && isName(toks[i - 1]) && !isDot(toks[i - 2]) && !/^(const|let|var)$/.test((toks[i - 2] || {}).v)) {
       give(toks[i - 1].v, [i + 1, expressionEnd(toks, i + 1)]);
+    } else if (is(t, "=") && (is(toks[i - 1], "}") || (is(toks[i - 1], "]") && !isAccess(toks, toks[i - 1].pair)))) {
+      patternNames(toks[i - 1].pair + 1, i - 1, true); // [n] = list
     } else if ((is(t, "||=") || is(t, "??=") || is(t, "&&=")) && isName(toks[i - 1]) && !isDot(toks[i - 2])) {
       give(toks[i - 1].v, [i + 1, expressionEnd(toks, i + 1)]);
     } else if (isWord(t, "function") && !isDot(toks[i - 1])) {
@@ -236,6 +113,10 @@ function analyse(toks) {
     } else if (is(t, "=>")) {
       if (is(toks[i - 1], ")")) addParams(toks[i - 1].pair + 1, i - 1, nameBefore(toks, toks[i - 1].pair), toks[i - 1].pair);
       else if (isWord(toks[i - 1])) addParams(i - 1, i, nameBefore(toks, i - 1), i - 1);
+    } else if (isWord(t) && (t.v === "of" || t.v === "in") && !isDot(toks[i - 1])) { // for (n of list), n declared before
+      const p = toks[i - 1];
+      const at = is(p, "]") || is(p, "}") ? p.pair : i - 1;
+      if (is(toks[at - 1], "(") && (isWord(toks[at - 2], "for") || isWord(toks[at - 2], "await"))) patternNames(at, i);
     } else if (is(t, "{") && is(toks[i - 1], ")") && isWord(toks[toks[i - 1].pair - 1]) && !controlParen(toks, toks[i - 1].pair) &&
         !isWord(toks[toks[i - 1].pair - 2], "function") && !/^(switch|catch|function)$/.test(toks[toks[i - 1].pair - 1].v)) {
       addParams(toks[i - 1].pair + 1, i - 1, null, i); // a method: paint(n) { ... }
@@ -264,7 +145,11 @@ function analyse(toks) {
     }
     f.params.forEach((p, n) => {
       if (!p) return;
-      if (n === 0 && reduce) return give(p.name, reduce);
+      if (n === 0 && reduce) { // the start value, then whatever the callback gives back
+        give(p.name, reduce);
+        returnsOf(toks, f.at).forEach((r) => give(p.name, r));
+        return;
+      }
       if (!known || !calls.length) return give(p.name, "node");
       if (p.init) give(p.name, p.init);
       calls.forEach((args) => {
@@ -303,8 +188,9 @@ function analyse(toks) {
     };
     if (at((v) => v === "=>") !== -1 && at((v) => v === "?") === -1) return true; // a function
     let i = at((v) => ASSIGN.has(v)); // a = b = {}
-    if (i !== -1) return ownValue(i + 1, to);
-    i = at((v) => v === "?");
+    const ask = at((v) => v === "?");
+    if (i !== -1 && (ask === -1 || i < ask)) return ownValue(i + 1, to);
+    i = ask;
     if (i !== -1) {
       let depth = 0, colon = i + 1;
       for (; colon < to; colon++) {
@@ -339,8 +225,14 @@ function analyse(toks) {
     return typeof method === "string" && FRESH.has(method) && chain.root !== "figma" && chain.root !== "bridge";
   }
   // bridge.state.sizes = {}: the script's own notes, unless something else was put there.
+  const stateBusy = new Set();
   function stateOwn(key) {
     if (typeof key !== "string") return false;
+    if (stateBusy.has(key)) return true; // state.a = x ? {} : state.a: decided by the rest
+    stateBusy.add(key);
+    try { return stateValues(key); } finally { stateBusy.delete(key); }
+  }
+  function stateValues(key) {
     let found = false;
     for (let i = 4; i < toks.length; i++) {
       if (!(is(toks[i], "=") || is(toks[i], "||=") || is(toks[i], "??="))) continue;
@@ -418,6 +310,10 @@ function analyse(toks) {
         const chain = chainBack(toks, i);
         const target = chain && (chain.root === name || (chain.root === null && toks.slice(chain.start, i).some((x) => isWord(x, name))));
         if (target && !argumentsOf(toks, i + 1).every((a) => plainValue(a[0], a[1], name))) ok = false;
+      } else if (isWord(t) && /^(assign|set|definePropert(y|ies)|setPrototypeOf)$/.test(t.v) && isDot(toks[i - 1]) && isWord(toks[i - 2]) && /^(Object|Reflect)$/.test(toks[i - 2].v) && is(toks[i + 1], "(")) {
+        const [first, ...rest] = argumentsOf(toks, i + 1); // Object.assign(box, { target: node })
+        const chain = first && chainBack(toks, first[1] - 1);
+        if (chain && chain.root === name && !(t.v === "assign" && rest.every((a) => plainValue(a[0], a[1], name)))) ok = false;
       } else if (isWord(t, name) && !isDot(toks[i - 1]) && (is(toks[i + 1], ",") || is(toks[i + 1], ")"))) {
         // handed to a function that may put anything into it
         let open = i - 1;
@@ -449,6 +345,24 @@ function nameBefore(toks, at) { // const paint = (n) => ... / const paint = asyn
   return is(toks[i], "=") && isWord(toks[i - 1]) && !isDot(toks[i - 2]) ? toks[i - 1].v : null;
 }
 
+// Is the value at `at` kept or passed on (const put = bridge.setText, list.map(bridge.setText)), not just looked at (typeof, String())?
+function handsOver(toks, at) {
+  const p = toks[at - 1];
+  if (is(p, "(")) return isWord(toks[at - 2]) && isDot(toks[at - 3]);
+  return is(p, "=") || is(p, ":") || is(p, "?") || is(p, "||") || is(p, "??") || is(p, "&&");
+}
+
+// What a callback gives back: its expression, or every `return` in its body.
+function returnsOf(toks, at) {
+  let i = at;
+  if (isWord(toks[i], "function")) { while (toks[i] && !is(toks[i], "(")) i++; i = toks[i].pair + 1; }
+  else i = (toks[i].pair > i ? toks[i].pair : i) + 2; // past "=>"
+  if (!is(toks[i], "{")) return [[i, expressionEnd(toks, i)]];
+  const out = [];
+  for (let j = i + 1; j < toks[i].pair; j++) if (isWord(toks[j], "return") && !isDot(toks[j - 1])) out.push([j + 1, expressionEnd(toks, j + 1)]);
+  return out;
+}
+
 function argumentsOf(toks, paren) {
   const out = [];
   for (let i = paren + 1; i < toks[paren].pair;) {
@@ -462,7 +376,11 @@ function argumentsOf(toks, paren) {
 
 // nodeProps: names of the properties a node lets you set. listed(text): does the text hold a listed
 // write (figma.create..., .appendChild(, .fills = ...)? methods: names whose call changes the document.
-function hiddenWrite(code, { nodeProps, listed, methods }) {
+function hiddenWrite(code, rules) {
+  try { return findWrite(code, rules); } catch (e) { return true; } // too deep to follow: run it
+}
+
+function findWrite(code, { nodeProps, listed, methods }) {
   const toks = tokenize(code);
   if (!toks) return true;
   const text = plainText(toks);
@@ -520,8 +438,9 @@ function hiddenWrite(code, { nodeProps, listed, methods }) {
       const chain = chainBack(toks, i - 2);
       if (chain && chain.steps[chain.steps.length - 1] === null && !ownTarget(chain)) return true;
     } else if (isWord(t) && /^(Object|Reflect)$/.test(t.v) && !isDot(toks[i - 1])) {
+      if (is(toks[i + 1], "[") || (is(toks[i + 1], "?.") && is(toks[i + 2], "["))) return true;
       const method = isDot(toks[i + 1]) ? toks[i + 2] : null;
-      if (!method) { if (is(toks[i + 1], "[")) return true; continue; }
+      if (!method) continue;
       if (!methods(t.v, method.v)) continue;
       let paren = is(toks[i + 3], "?.") ? i + 4 : i + 3;
       if (!is(toks[paren], "(")) return true; // const put = Object.assign
@@ -532,6 +451,9 @@ function hiddenWrite(code, { nodeProps, listed, methods }) {
         const chain = chainBack(toks, first[1] - 1); // Object.assign(out[id], ...)
         if (!(chain && chain.start === first[0] && chain.steps.length === 1 && ownTarget({ root: chain.root, steps: [chain.steps[0], null] }))) return true;
       }
+    } else if (isWord(t) && /^(bridge|figma)$/.test(t.v) && !isDot(toks[i - 1]) && isDot(toks[i + 1]) && isWord(toks[i + 2]) &&
+        !is(toks[i + 3], "(") && !isDot(toks[i + 3]) && !is(toks[i + 3], "[") && handsOver(toks, i) && methods(t.v, toks[i + 2].v)) {
+      return true; // const put = bridge.setText
     } else if (isWord(t) && isDot(toks[i - 1]) && isDot(toks[i + 1]) && isWord(toks[i + 2]) && /^(call|apply|bind)$/.test(toks[i + 2].v)) {
       if (methods("node", t.v)) return true; // node.resize.call(node, 1, 1)
     } else if (isWord(t) && !isDot(toks[i - 1]) && /^(eval|Function)$/.test(t.v) && is(toks[i + 1], "(")) return true;
@@ -547,4 +469,4 @@ function hiddenWrite(code, { nodeProps, listed, methods }) {
   return false;
 }
 
-module.exports = { hiddenWrite, tokenize, plainText };
+module.exports = { hiddenWrite };
