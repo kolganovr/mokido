@@ -8,11 +8,16 @@ const EDITS_MAX_MS = 6000;  // and the time that may take: about 3 ms per layer 
 const RESTORED_IDS_MAX = 100;
 let activeCheckpoint = null;
 let checkpointSeq = 0;
+let rollbackSeq = 0;        // how many rollbacks ran
+let journalGap = null;      // { seq, label } of the newest write that left nothing in the journal
+let failedGap = null;       // the same for a script that failed: it may have changed something, or nothing
 
 function beginCheckpoint(label) {
   checkpointSeq += 1;
   const cp = {
     id: "cp_" + Date.now().toString(36) + "_" + checkpointSeq,
+    seq: checkpointSeq,
+    rollbacks: rollbackSeq,
     label: label || "Unlabeled action",
     createdAt: Date.now(),
     created: [],     // node ids, in creation order
@@ -27,6 +32,14 @@ function beginCheckpoint(label) {
   return {
     id: cp.id,
     blocked: cp.blocked,
+    // For a write that went through: if neither its checkpoint, nor one it opened itself, nor a
+    // rollback tells about it, "last" must not pass over it to an older write.
+    noteGap(failed) {
+      if (cp.rollbacks !== rollbackSeq || CHECKPOINTS.some(c => c.seq >= cp.seq)) return;
+      const gap = { seq: cp.seq, label: cp.label };
+      if (failed) failedGap = gap;
+      else journalGap = gap;
+    },
     commit() {
       cp.committed = true;
       if (activeCheckpoint === cp) activeCheckpoint = null;
@@ -44,6 +57,17 @@ function beginCheckpoint(label) {
       return { checkpoint_id: cp.id, created: cp.created.slice(), modified, edited: cp.modified.length, overlays: (cp.overlays || []).slice() };
     }
   };
+}
+
+// For a write that never opens a checkpoint.
+function noteUnjournaledWrite(label) {
+  checkpointSeq += 1;
+  journalGap = { seq: checkpointSeq, label };
+}
+
+// The checkpoint a rollback means. "last" = the newest one still to be undone.
+function findCheckpoint(id) {
+  return id === "last" ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack) : CHECKPOINTS.find(c => c.id === id);
 }
 
 const SIZING_KEYS = [
@@ -102,13 +126,18 @@ function snapshotNodeProps(node) {
 }
 
 // { field: variable id } for the fields with one variable; those of a paint travel with the paint.
+// Empty when nothing is bound: a binding that came later has to show as a difference.
 function boundFields(node) {
-  const bound = node.boundVariables;
-  if (!bound) return undefined;
+  const bound = node.boundVariables || {};
   const out = {};
-  Object.keys(bound).forEach(k => { if (bound[k] && typeof bound[k].id === "string") out[k] = bound[k].id; });
-  return Object.keys(out).length ? out : undefined;
+  Object.keys(bound).forEach(k => {
+    const one = TEXT_BOUND_FIELDS.has(k) && Array.isArray(bound[k]) && new Set(bound[k].map(v => v && v.id)).size === 1 ? bound[k][0] : bound[k];
+    if (one && typeof one.id === "string") out[k] = one.id;
+  });
+  return out;
 }
+// A text lists the variables of its ranges here; one for all of it is set like any other field.
+const TEXT_BOUND_FIELDS = new Set(["fontFamily", "fontSize", "fontStyle", "fontWeight", "letterSpacing", "lineHeight", "paragraphSpacing", "paragraphIndent"]);
 
 function instanceValues(node) {
   const props = node.componentProperties || {};
@@ -210,7 +239,8 @@ function trackEdit(node, opts) {
   const cp = activeCheckpoint;
   if (!cp || node === null || typeof node !== "object") return;
   try {
-    if (!isNodeLike(node) || !("parent" in node) || node.type === "DOCUMENT") return;
+    // A report row { id, type, parent, ... } of the script is no layer: it has no methods.
+    if (!isNodeLike(node) || !("parent" in node) || node.type === "DOCUMENT" || typeof node.remove !== "function") return;
     const seen = cp.seen || (cp.seen = new Map()); // id -> 1 seen, 2 with its place, 3 with its layers, 4 resized without constraints
     const want = opts.place ? 2 : opts.layers ? 3 : opts.fit ? 4 : 1;
     const had = seen.get(node.id) || 0;
@@ -291,6 +321,10 @@ function autoAxes(snap) {
 function restoreNodeProps(node, snap) {
   const attempt = (fn) => { try { fn(); } catch (e) {} };
   const put = (key) => attempt(() => { if (key in snap && !sameValue(node[key], snap[key])) node[key] = snap[key]; });
+  // Before the values: a field with a variable shows the variable's value.
+  if (snap.boundVariables) Object.keys(boundFields(node)).forEach(k => {
+    if (!(k in snap.boundVariables)) attempt(() => node.setBoundVariable(k, null));
+  });
   TYPE_KEYS.forEach(put);
   if (snap.characters !== undefined) attempt(() => restoreText(node, snap));
   LAYOUT_KEYS.concat(SIZING_KEYS).forEach(put);
@@ -314,7 +348,7 @@ function restoreNodeProps(node, snap) {
 // Writing to a text needs the font it has now, and going back needs the old one: neither may have
 // been loaded in this session (a text style brings its font along unloaded).
 async function loadCheckpointFonts(id) {
-  const cp = id === "last" ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack) : CHECKPOINTS.find(c => c.id === id);
+  const cp = findCheckpoint(id);
   if (!cp) return;
   const fonts = new Map();
   const add = (f) => { if (f && f.family && f.style) fonts.set(f.family + "|" + f.style, f); };
@@ -347,9 +381,7 @@ function unrestoredProps(node, snap) {
 }
 
 function rollbackCheckpoint(id) {
-  const cp = id === "last"
-    ? CHECKPOINTS.slice().reverse().find(c => c.committed && !c.rolledBack)
-    : CHECKPOINTS.find(c => c.id === id);
+  const cp = findCheckpoint(id);
 
   if (!cp) {
     throw new Error(
@@ -358,6 +390,12 @@ function rollbackCheckpoint(id) {
   }
   if (cp.rolledBack) {
     throw new Error(`Checkpoint "${cp.id}" ("${cp.label}") was already rolled back.`);
+  }
+  if (id === "last" && journalGap && cp.seq < journalGap.seq) {
+    throw new Error(
+      `Nothing was rolled back: a later write, "${journalGap.label}", left nothing to undo in the journal (a deletion, node[key] = value, ` +
+      `a variable mode...). Undo that one in Figma with Ctrl+Z / Cmd+Z. To undo the write before it, "${cp.label}", pass its checkpoint_id: "${cp.id}".`
+    );
   }
 
   const removed = [];
@@ -430,10 +468,16 @@ function rollbackCheckpoint(id) {
     );
   }
   cp.rolledBack = true;
+  rollbackSeq += 1;
   const report = { checkpoint_id: cp.id, label: cp.label, removed, restored, missing };
   if (restored.length > RESTORED_IDS_MAX) { report.restored = restored.slice(0, RESTORED_IDS_MAX); report.restored_total = restored.length; }
   if (incomplete.length > 0) report.incomplete = incomplete.slice(0, RESTORED_IDS_MAX); // still on the canvas, but not as it was
   if (cp.notTracked) report.not_tracked = cp.notTracked; // edited layers past the limit: they stay as edited
+  if (id === "last" && failedGap && cp.seq < failedGap.seq) {
+    report.note = `This undid "${cp.label}", not the script "${failedGap.label}" that failed after it. If that one had changed layers in a way ` +
+      "the journal cannot see (a deletion, node[key] = value) before it failed, those changes are still there: check them.";
+    failedGap = null;
+  }
   if (kept.length > 0) report.kept = kept; // new containers that hold older layers stay on the canvas
   return report;
 }

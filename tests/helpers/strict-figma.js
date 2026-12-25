@@ -136,8 +136,8 @@ async function session() {
   return {
     stub, page,
     add: (type, props, parent) => strict(stub, stub.add(type, props, parent || page)),
-    run: (code) => call({ type: "EXECUTE", code, description: "case" }),
-    undo: () => call({ type: "ROLLBACK", checkpoint_id: "last" })
+    run: (code, opts) => call(Object.assign({ type: "EXECUTE", code, description: "case" }, opts)),
+    undo: (id) => call({ type: "ROLLBACK", checkpoint_id: id || "last" })
   };
 }
 

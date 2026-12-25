@@ -121,6 +121,7 @@ async function onExecute(msg) {
       }
     }
     commitUndoIfWrote(cpResult);
+    if (writes === true) cp.noteGap(); // no flag (an older server): the script may have been a read
     if (autoZoom) zoomToNodes(journaled);
 
     let screenshot = null;
@@ -209,6 +210,7 @@ async function onExecute(msg) {
     // Whatever was changed before the throw is still on the canvas: rollback-eligible, one undo step.
     const left = cp.commit();
     commitUndoIfWrote(left);
+    if (writes === true) cp.noteGap(true);
     if (runningToast) runningToast.cancel();
     const enriched = enrichBridgeError(err);
     try { figma.notify(`Error: ${enriched.message}`, { error: true, timeout: 6000 }); } catch (e) {}

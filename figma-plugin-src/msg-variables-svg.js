@@ -104,6 +104,7 @@ async function onSetVariablesMode(msg) {
     }
 
     targetNode.setExplicitVariableModeForCollection(col, targetMode.modeId);
+    noteUnjournaledWrite(actionLabel);
     commitUndoStep();
 
     let screenshot = null;
